@@ -18,11 +18,12 @@ export class ExcelCsvImportSource implements ImportSource {
     const isCsv = fileName.toLowerCase().endsWith(".csv");
     const workbook = isCsv
       ? XLSX.read(fixDecimalCommas(decodeCsvBuffer(buffer)), { type: "string", cellDates: true })
-      : XLSX.read(buffer, { type: "buffer", cellDates: true });
+      : XLSX.read(buffer, { type: "buffer", cellNF: true });
     const sheetName = workbook.SheetNames[0];
     if (!sheetName) return [];
 
     const sheet = workbook.Sheets[sheetName];
+    if (!isCsv) convertExcelDateCells(sheet);
     const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: null });
 
     const result: ImportRow[] = [];
@@ -75,6 +76,51 @@ const DECIMAL_COMMA_RE = /(?<![\d,])(\d+),(\d+)(?![\d,])/g;
  */
 function fixDecimalCommas(csvText: string): string {
   return csvText.replace(DECIMAL_COMMA_RE, "$1.$2");
+}
+
+/**
+ * Excel ukládá datum i čas jako číslo (dny od 30. 12. 1899, čas = zlomek
+ * dne) a co to je, říká až formát buňky. Převedeme podle formátu:
+ * - jen čas / délka ("h:mm:ss", "[h]:mm", "mm:ss") -> text "H:MM:SS",
+ *   např. X5 Doba trvání rozhovoru 0,00694 -> "0:10:00" (dřív z toho bylo
+ *   datum 30. 12. 1899 00:10, které pravidla nepřečetla),
+ * - datum (s časem i bez) -> Date s "nástěnným" časem z buňky v UTC
+ *   složkách — stejná konvence jako realDateWindow, a nezávisle na časové
+ *   zóně stroje (cellDates knihovny xlsx počítá s místní zónou, takže
+ *   lokálně posouvalo časy o hodinu a dělalo z 11:52 "11:51:59.999").
+ */
+function convertExcelDateCells(sheet: XLSX.WorkSheet): void {
+  for (const [address, cell] of Object.entries(sheet)) {
+    if (address.startsWith("!")) continue;
+    const c = cell as XLSX.CellObject;
+    if (c.t !== "n" || typeof c.v !== "number" || !c.z || !XLSX.SSF.is_date(c.z)) continue;
+    const format = dateFormatShape(String(c.z));
+    if (format.timeOnly) {
+      c.t = "s";
+      c.v = formatExcelTime(c.v, format.elapsed);
+    } else {
+      c.t = "d";
+      c.v = new Date(Math.round((c.v - 25569) * 86400) * 1000);
+    }
+  }
+}
+
+/** Formát bez dne a roku (jen h/m/s) = čas nebo délka; "[h]" = uplynulý čas přes 24 h. */
+function dateFormatShape(numFmt: string): { timeOnly: boolean; elapsed: boolean } {
+  const section = numFmt
+    .split(";")[0]
+    .replace(/"[^"]*"/g, "") // text v uvozovkách
+    .replace(/\\./g, "") // escapované znaky
+    .replace(/\[(?![hms]+\])[^\]]*\]/gi, ""); // [$-405], [Red]… — ale ne [h] / [mm] / [ss]
+  return { timeOnly: !/[yd]/i.test(section), elapsed: /\[[hms]+\]/i.test(section) };
+}
+
+/** Zlomek dne -> "H:MM:SS" (u uplynulého času hodiny i přes 24, jinak jen čas dne). */
+function formatExcelTime(serial: number, elapsed: boolean): string {
+  let seconds = Math.round(serial * 86400);
+  if (!elapsed) seconds = ((seconds % 86400) + 86400) % 86400;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
 }
 
 function findInspectionId(row: Record<string, unknown>): unknown {

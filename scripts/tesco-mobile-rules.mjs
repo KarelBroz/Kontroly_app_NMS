@@ -18,7 +18,7 @@
 //                      má dotazník vyplněný správně)
 //   R09b             — B9 = o6 a vysvětlující text („síť nezmínil“) není chyba
 //   O01–O09, Q01, Q02, Q07 — hledání slov v textu, délka textu, slang
-//   F02 30 min, F03b/c, F04b, F06, L03b, L04–L07, P01 — jen podněty k ověření
+//   F02 30 min, F03b/c, F06, L03b, L04–L07, P01 — jen podněty k ověření
 
 const H = "HIGH";
 
@@ -46,9 +46,12 @@ export const RULES = [
     { q: "X2", dateTimeNear: { of: "RealDate", maxMinutes: 24 * 60, sameDay: true } }),
   rule("F03", "Datum návštěvy (X2) je v budoucnosti", "X2",
     filled("X2"), { q: "X2", dateTimeOnOrBefore: "now" }),
+  // X5 je v Excelu buňka s formátem času (0:10:00 = 10 min); import ji podle
+  // formátu převede na "0:10:00", starší importy ji mají jako 1899-12-30T00:10.
+  // F04a se posuzuje jen u délky, která jde přečíst — nečitelnou chytí F04b.
   rule("F04a", "Délka rozhovoru (X5) 1 hodina a víc – nejspíš zapsané hodiny místo minut", "X5",
-    filled("X5"), { q: "X5", durationMinutes: { max: 59 } }),
-  rule("F04b", "Rozhovor proběhl (A1 = o0/o2), ale délka (X5) chybí nebo je pod 1 minutu", "X5",
+    { q: "X5", durationMinutes: { min: 0 } }, { q: "X5", durationMinutes: { max: 59 } }),
+  rule("F04b", "Rozhovor proběhl (A1 = o0/o2), ale délka (X5) chybí, nejde přečíst nebo je pod 1 minutu", "X5",
     code("A1", "o0", "o2"), { q: "X5", durationMinutes: { min: 1 } }),
 
   // ---------- R – filtrování otázek (text jen u správné odpovědi) ----------

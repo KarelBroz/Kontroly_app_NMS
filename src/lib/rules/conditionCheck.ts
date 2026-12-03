@@ -106,12 +106,23 @@ function answerCodes(data: VisitData, q: string): string[] {
   return (text.match(/\bo\d+\b/gi) ?? []).map((code) => code.toLowerCase());
 }
 
-/** Délka v minutách: "0:15:00" -> 15, "15:00:00" -> 900, "0:15" -> 15, "15" -> 15, 0.0104 (zlomek dne z Excelu) -> 15. */
+// Excelí den 0 — buňka s formátem času z importů do 12/2026 přišla jako datum 30. 12. 1899
+const EXCEL_EPOCH_MS = Date.UTC(1899, 11, 30);
+
+/**
+ * Délka v minutách: "0:15:00" -> 15, "15:00:00" -> 900, "0:15" -> 15, "15" -> 15,
+ * 0.0104 (zlomek dne z Excelu) -> 15, "1899-12-30T00:15:00.000Z" (časová buňka
+ * Excelu ze starších importů) -> 15.
+ */
 function parseDurationMinutes(text: string): number | null {
   const t = text.trim();
   if (!t) return null;
   const hms = t.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
   if (hms) return Number(hms[1]) * 60 + Number(hms[2]) + (hms[3] ? Number(hms[3]) / 60 : 0);
+  if (/^(1899-12-3[01]|1900-0[1-2]-\d{2})T\d{2}:\d{2}/.test(t)) {
+    const ms = Date.parse(t) - EXCEL_EPOCH_MS;
+    return Number.isNaN(ms) || ms < 0 ? null : Math.round(ms / 1000) / 60;
+  }
   const num = Number(t.replace(",", "."));
   if (Number.isNaN(num)) return null;
   return num > 0 && num < 1 ? num * 24 * 60 : num;
@@ -539,6 +550,17 @@ function referencedQuestions(cond: Condition | undefined, out: Set<string>): Set
 function displayValue(data: VisitData, q: string): string {
   const text = rawText(data, q);
   if (!text) return "–";
+  // datum/čas z Excelu (ISO řetězec) čitelně: "6. 11. 2026 11:00", časová buňka "0:10:00"
+  const iso = text.match(/^(\d{4})-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/);
+  if (iso) {
+    const ms = Date.parse(text);
+    if (iso[1] === "1899") {
+      const s = Math.round((ms - EXCEL_EPOCH_MS) / 1000);
+      if (s >= 0) return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    } else if (!Number.isNaN(ms)) {
+      return formatNaive(ms);
+    }
+  }
   const codes = answerCodes(data, q);
   if (codes.length > 0 && /^o\d+\s*(,\s*o\d+\s*)*$/i.test(text)) return codes.join(",");
   if (codes.length > 0) return shorten(text, 40);
