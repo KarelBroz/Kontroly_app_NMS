@@ -160,13 +160,34 @@ function GrammarContext({ context, errorWord }: { context: string; errorWord: st
   );
 }
 
+const QUESTION_CODE_SRC = "[A-Za-z]{1,3}\\d{1,4}[A-Za-z]{0,2}";
+
+/**
+ * Otázky, ve kterých podmínková kontrola chybu v textu skutečně našla —
+ * zpráva je skládá ve tvaru „v textu: B360t „…“; A70 „…““ (pravidla přes
+ * všechny texty, např. RB J02) nebo „zjištěno: A80 obsahuje …“. U takových
+ * nálezů je správná otázka ta nalezená, ne obecná otázka z nastavení pravidla.
+ */
+function foundInQuestionCodes(message: string): string[] {
+  const codes: string[] = [];
+  const textPart = message.match(/(?:v textu|zmínka v textu): ([\s\S]*)$/)?.[1];
+  if (textPart) {
+    for (const m of Array.from(textPart.matchAll(new RegExp(`(?:^|; )(${QUESTION_CODE_SRC}) „`, "g")))) codes.push(m[1]);
+  }
+  for (const m of Array.from(message.matchAll(new RegExp(`zjištěno: (${QUESTION_CODE_SRC}) obsahuje`, "g")))) codes.push(m[1]);
+  return Array.from(new Set(codes));
+}
+
 /** Kód otázky, ke které nález patří (pro proklik do Navigátoru rovnou na správné místo) — kontrola data terénu se žádné konkrétní otázky netýká. */
 function findingQuestionCode(finding: {
   rule: { config: unknown } | null;
   systemCheck: SystemCheckType | null;
   details: unknown;
+  message: string;
 }): string | null {
   if (finding.rule) {
+    const found = foundInQuestionCodes(finding.message);
+    if (found.length > 0) return found[0];
     const config = finding.rule.config as { questionCode?: string } | null;
     return config?.questionCode?.trim() || null;
   }
@@ -183,9 +204,13 @@ function findingQuestionLines(
     rule: { config: unknown } | null;
     systemCheck: SystemCheckType | null;
     details: unknown;
+    message: string;
   },
   labels: Map<string, string>
 ): string[] {
+  // chyba nalezená v konkrétních textech → znění právě těch otázek
+  const found = finding.rule ? foundInQuestionCodes(finding.message) : [];
+  if (found.length > 0) return found.map((code) => formatQuestionLine(labels, code));
   const lines: string[] = [];
   const main = findingQuestionCode(finding);
   if (main) lines.push(formatQuestionLine(labels, main));
