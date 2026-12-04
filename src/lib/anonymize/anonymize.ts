@@ -134,7 +134,7 @@ const BLOCKED_KEYS = new Map(BLOCKED_PERSONAL_COLUMNS.map((c) => [normalizeKey(c
 // Hodnoty, které platforma píše místo prázdné buňky — nejsou to osobní údaje.
 const EMPTY_PLACEHOLDERS = new Set(["", "-", "–", "—", "n/a", "na", "null"]);
 
-function isFilled(value: unknown): boolean {
+export function isFilled(value: unknown): boolean {
   if (value === null || value === undefined) return false;
   return !EMPTY_PLACEHOLDERS.has(String(value).trim().toLowerCase());
 }

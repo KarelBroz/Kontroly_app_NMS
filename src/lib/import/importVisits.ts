@@ -4,6 +4,7 @@ import { hashRowData, legacyHashRowData, stableStringify } from "./hash";
 import {
   anonymizeVisitData,
   findFilledPersonalColumns,
+  isFilled,
   isIdentityColumn,
   PersonalDataInFileError,
 } from "@/lib/anonymize/anonymize";
@@ -58,9 +59,13 @@ export async function importVisitsFromFile(params: {
   // v odpovědích, e-maily a telefony v textech se nahradí) se odstraní hned
   // po načtení — do databáze ani do nálezů se vůbec nedostanou. Běží vždy,
   // viz src/lib/anonymize/anonymize.ts.
+  // Do hlášky po importu jen sloupce, ve kterých opravdu byla data —
+  // prázdné sloupce (jen hlavička) se zahodí potichu.
   const removedPersonalColumns = new Set<string>();
   for (const row of parsedRows) {
-    for (const key of Object.keys(row.data)) if (isIdentityColumn(key)) removedPersonalColumns.add(key);
+    for (const [key, value] of Object.entries(row.data)) {
+      if (isIdentityColumn(key) && isFilled(value)) removedPersonalColumns.add(key);
+    }
   }
   const rows = parsedRows.map((row) => ({ ...row, data: anonymizeVisitData(row.data) }));
   const anonymizedAt = new Date();
