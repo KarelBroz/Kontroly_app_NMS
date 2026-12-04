@@ -12,7 +12,7 @@ import { buildQuestionLabels, questionText } from "@/lib/rules/questionLabels";
 const STATUS_LABELS: Record<string, string> = {
   OPEN: "Otevřeno",
   RESOLVED: "Vyřešeno",
-  IGNORED: "Ignorováno",
+  IGNORED: "Nerelevantní",
 };
 
 /**

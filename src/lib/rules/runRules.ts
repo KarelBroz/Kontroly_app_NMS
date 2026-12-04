@@ -10,7 +10,7 @@ import { checkRealDateWindow, buildRealDateMessage } from "./realDateWindow";
 import { checkTextForIssues } from "./grammarCheck";
 import { isQuestionColumn } from "./matchQuestion";
 import type { RuleChecker, ScenarioData } from "./types";
-import { RuleType, FindingSeverity, SystemCheckType, type Prisma, type Rule } from "@prisma/client";
+import { RuleType, FindingSeverity, FindingStatus, SystemCheckType, type Prisma, type Rule } from "@prisma/client";
 
 const CHECKERS: Record<RuleType, RuleChecker> = {
   [RuleType.REQUIRED]: checkRequired,
@@ -143,10 +143,27 @@ function findingKey(f: { visitId: string; ruleId?: string | null; systemCheck?: 
 }
 
 /**
+ * Volnější klíč pro nálezy označené jako nerelevantní (IGNORED): stejná
+ * návštěva a stejné pravidlo/systémová kontrola (u překlepů i stejné pole),
+ * bez ohledu na text — po novém importu se v textu nálezu můžou změnit
+ * vypsané hodnoty, ale nerelevantní nález má zůstat nerelevantní.
+ */
+function looseFindingKey(f: {
+  visitId: string;
+  ruleId?: string | null;
+  systemCheck?: SystemCheckType | null;
+  details?: unknown;
+}) {
+  const field = (f.details as { field?: unknown } | null | undefined)?.field;
+  return `${f.visitId}|${f.ruleId ?? `sys:${f.systemCheck ?? ""}`}|${typeof field === "string" ? field : ""}`;
+}
+
+/**
  * Nahradí nálezy v daném rozsahu nově spočítanými — ale ruční práci
  * kontrolorů NEZAHODÍ: nález, který po přepočtu vyjde znovu stejně (viz
- * findingKey), si ponechá stav (vyřešeno/ignorováno), kdo ho nastavil, kdy
- * a datum vzniku. Nové nálezy začínají jako OPEN, zmizelé se smažou.
+ * findingKey), si ponechá stav (vyřešeno/nerelevantní), kdo ho nastavil, kdy
+ * a datum vzniku. Nerelevantní nález si stav ponechá, i když se mu změnil
+ * text (viz looseFindingKey). Nové nálezy začínají jako OPEN, zmizelé se smažou.
  *
  * Celé to běží v jedné transakci (když výpočet nebo zápis spadne, zůstanou
  * původní nálezy) a se zámkem na vlnu, aby dva souběžné přepočty (dva lidé
@@ -164,6 +181,7 @@ export async function replaceFindings(scope: { waveId: string; where: Prisma.Fin
           ruleId: true,
           systemCheck: true,
           message: true,
+          details: true,
           status: true,
           reviewedById: true,
           resolvedAt: true,
@@ -179,8 +197,22 @@ export async function replaceFindings(scope: { waveId: string; where: Prisma.Fin
         else previousByKey.set(key, [f]);
       }
 
-      const data = drafts.map((d) => {
-        const previous = previousByKey.get(findingKey(d))?.shift();
+      // 1) přesná shoda (stejný text nálezu) — platí pro všechny stavy
+      const matched = drafts.map((d) => previousByKey.get(findingKey(d))?.shift());
+      // 2) nerelevantní nálezy, které přesnou shodu nenašly, podle volnějšího klíče
+      const ignoredByLooseKey = new Map<string, typeof existing>();
+      for (const list of Array.from(previousByKey.values())) {
+        for (const f of list) {
+          if (f.status !== FindingStatus.IGNORED) continue;
+          const key = looseFindingKey(f);
+          const bucket = ignoredByLooseKey.get(key);
+          if (bucket) bucket.push(f);
+          else ignoredByLooseKey.set(key, [f]);
+        }
+      }
+
+      const data = drafts.map((d, i) => {
+        const previous = matched[i] ?? ignoredByLooseKey.get(looseFindingKey(d))?.shift();
         if (!previous) return d;
         return {
           ...d,

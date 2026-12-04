@@ -642,7 +642,6 @@ export default async function WaveDetailPage({
                               finding.systemCheck === SystemCheckType.GRAMMAR
                                 ? (finding.details as GrammarDetails | null)
                                 : null;
-                            const isOpen = finding.status === FindingStatus.OPEN;
                             // U překlepů je celé znění otázky už vidět výš (název sloupce), tam se neopakuje
                             const questionLines: string[] = grammarDetails?.context
                               ? []
@@ -661,7 +660,7 @@ export default async function WaveDetailPage({
                                 findingId={finding.id}
                                 projectId={wave.projectId}
                                 waveId={wave.id}
-                                initialIsOpen={isOpen}
+                                initialStatus={finding.status}
                                 navigatorHref={navigatorHref}
                                 reviewerInitials={reviewerInitials(finding.reviewedBy)}
                                 reviewedByLabel={finding.reviewedBy?.name ?? finding.reviewedBy?.email ?? ""}
