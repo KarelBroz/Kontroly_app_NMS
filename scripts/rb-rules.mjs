@@ -142,8 +142,7 @@ function bankerRules() {
       all(matches("X06", X06_FEMALE, "ženské příjmení", "iu"), not(texts(BANKER_F))), not(texts(BANKER_M))),
     // Mužský rod z X06 nepoznáme: pseudonymizace mění křestní jména bez ohledu
     // na pohlaví a příjmení typu „Černá“ dává mužské — spolehlivé je jen -ová/-á.
-    rule("B04","Rod pracovníka se v textech střídá („bankéř“ i „bankéřka“) – sjednotit podle X06", M, "X06",
-      texts(BANKER_F), not(texts(BANKER_M, "„bankéř“"))),
+    // B04 (střídání „bankéř“ a „bankéřka“ v textech) zrušeno 12/2026 — neřešíme.
   ];
 }
 
