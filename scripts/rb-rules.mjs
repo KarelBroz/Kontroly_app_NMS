@@ -156,7 +156,7 @@ function languageRules() {
     rule("J03", "Mezi číslem a Kč / % patří mezera („4,9 %“, „1 000 Kč“)", M, "B220",
       undefined, not(texts("\\d(Kč|%)", "číslo bez mezery před Kč/%"))),
     rule("J04", "Název banky se píše „Raiffeisenbank“ (dohromady, velké R)", M, "B220",
-      undefined, not(texts(`${W0}(?!Raiffeisenbank${W1}|Raiffeisen\\s+stavebn)[Rr](ai|ei|aj|ej|a)f{1,2}(ei|ai|aj|ej|e|a)[sz]{1,2}en\\p{L}*(\\s+[Bb]ank\\p{L}*)?`, "chybně psaný název banky", undefined, "u"))),
+      undefined, not(texts(`${W0}(?!Raiffeisenbank${W1}|Raiffeisen\\s+[Ss]tavebn)[Rr](ai|ei|aj|ej|a)f{1,2}(ei|ai|aj|ej|e|a)[sz]{1,2}en\\p{L}*(\\s+[Bb]ank\\p{L}*)?`, "chybně psaný název banky", undefined, "u"))),
     rule("J05", "Název konta s velkým písmenem (Aktivní účet, Chytrý účet, Prémiový účet) – ověřit, jestli jde o název", M, "B220",
       undefined, not(texts(`${W0}(aktivn|chytr|prémiov)\\p{L}*\\s+(účet|účtu|účtem|kont\\p{L}*)`, "název konta malým písmenem", undefined, "u"))),
     // J06 (rovné uvozovky) zrušeno 12/2026 — nekontrolujeme.
