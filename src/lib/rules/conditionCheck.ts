@@ -59,7 +59,9 @@ export type Condition =
   // text není podobný znění zvolené možnosti jiné otázky víc než `max` (0–1)
   | { q: string; notSimilarToAnswerOf: string; max: number }
   // žádné dva vyplněné texty z výčtu si nejsou podobné víc než `max` (0–1)
-  | { texts: string[]; maxPairSimilarity: number }
+  // (`mayRepeat` = otázky, které smějí mít mezi sebou stejný text, např. standardní
+  // „Nenastala situace…“ ve všech polích nespokojenosti; s ostatními ne)
+  | { texts: string[]; maxPairSimilarity: number; mayRepeat?: string[] }
   // vyplněný text je jméno ve tvaru „Jméno Příjmení“ — bez titulu, dvě slova
   // s velkým počátečním písmenem, jméno první (prázdný projde)
   | { q: string; personName: true }
@@ -386,7 +388,7 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
     const filled = codesInRange(data, cond.range[0], cond.range[1]).filter((code) => rawText(data, code) !== "");
     return cond.is === "empty" ? filled.length === 0 : filled.length > 0;
   }
-  if ("texts" in cond) return similarPairs(cond.texts, cond.maxPairSimilarity, data).length === 0;
+  if ("texts" in cond) return similarPairs(cond, data).length === 0;
   if ("textsMention" in cond) return textMentions(data, cond.textsMention, cond.except).length > 0;
   if ("textsMatch" in cond) return textMatches(data, cond.textsMatch, cond.flags ?? "iu", cond.except).length > 0;
   if ("textsMentionName" in cond) return nameMentions(data, cond.except).length > 0;
@@ -470,12 +472,18 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
   return true;
 }
 
-function similarPairs(texts: string[], max: number, data: VisitData): Array<[string, string, number]> {
-  const filled = texts.map((q) => [q, rawText(data, q)] as const).filter(([, t]) => t.length >= 20);
+function similarPairs(
+  cond: { texts: string[]; maxPairSimilarity: number; mayRepeat?: string[] },
+  data: VisitData
+): Array<[string, string, number]> {
+  const filled = cond.texts.map((q) => [q, rawText(data, q)] as const).filter(([, t]) => t.length >= 20);
+  const mayRepeat = new Set((cond.mayRepeat ?? []).map((q) => q.toLowerCase()));
   const pairs: Array<[string, string, number]> = [];
   for (let i = 0; i < filled.length; i++) {
     for (let j = i + 1; j < filled.length; j++) {
+      if (mayRepeat.has(filled[i][0].toLowerCase()) && mayRepeat.has(filled[j][0].toLowerCase())) continue;
       const sim = textSimilarity(filled[i][1], filled[j][1]);
+      const max = cond.maxPairSimilarity;
       if (sim > max) pairs.push([filled[i][0], filled[j][0], sim]);
     }
   }
@@ -544,7 +552,7 @@ function explainFailure(cond: Condition, data: VisitData): string[] {
     return [`${cond.range[0]}–${cond.range[1]} mají být prázdné, vyplněno: ${filled.join(", ")}`];
   }
   if ("texts" in cond) {
-    return similarPairs(cond.texts, cond.maxPairSimilarity, data).map(
+    return similarPairs(cond, data).map(
       ([a, b, sim]) => `${a} a ${b} jsou si podobné na ${pct(sim)}`
     );
   }

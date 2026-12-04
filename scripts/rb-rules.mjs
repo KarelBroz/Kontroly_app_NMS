@@ -101,9 +101,10 @@ function branchRules({ scenarioCode, scenarioLabel, maxMinutes }) {
 const TEXT_RULES = (texts) => [
   rule("T01", "Výplňová odpověď místo textu („-“, „.“, „x“, „nevím“, „viz výše“, „ok“, jen číslo)", H, texts[0],
     undefined, all(...texts.map((q) => ({ q, notFiller: true })))),
-  // hlásí se podobnost 95 % a víc (engine hlásí, co je NAD hranicí)
+  // hlásí se podobnost 95 % a víc (engine hlásí, co je NAD hranicí); pole
+  // nespokojenosti A80, B230, C70 smějí mít mezi sebou stejný text (12/2026)
   rule("T02", "Stejný text zkopírovaný do více otázek (podobnost 95 % a víc)", H, texts[0],
-    undefined, { texts, maxPairSimilarity: 0.9499 }),
+    undefined, { texts, maxPairSimilarity: 0.9499, mayRepeat: ["A80", "B230", "C70"] }),
 ];
 
 // ---------- Šimonovy instrukce (12/2026): bankéř, jazyk, anonymizace, obsah ----------
