@@ -111,6 +111,61 @@ export function isPersonNameColumn(header: string): boolean {
   return fold(label).includes("jmen");
 }
 
+// ---------- kontrola souboru před importem ----------
+
+/**
+ * Sloupce s osobními údaji shoppera a kontrolorky, které musí být v KAŽDÉM
+ * nahraném souboru prázdné (pravidlo pro všechny projekty, napořád). Když
+ * v souboru chybí úplně, nevadí to. Porovnává se tolerantně (velikost
+ * písmen, mezery kolem dvojtečky).
+ */
+export const BLOCKED_PERSONAL_COLUMNS = [
+  "MS: Firstname",
+  "MS: Surname",
+  "MS: Email",
+  "MS: Phone",
+  "Control: Firstname",
+  "Control: Surname",
+  "Control: Email",
+] as const;
+
+const BLOCKED_KEYS = new Map(BLOCKED_PERSONAL_COLUMNS.map((c) => [normalizeKey(c), c]));
+
+// Hodnoty, které platforma píše místo prázdné buňky — nejsou to osobní údaje.
+const EMPTY_PLACEHOLDERS = new Set(["", "-", "–", "—", "n/a", "na", "null"]);
+
+function isFilled(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  return !EMPTY_PLACEHOLDERS.has(String(value).trim().toLowerCase());
+}
+
+/**
+ * Najde blokované sloupce, které mají v některém řádku vyplněnou hodnotu.
+ * Vrací název sloupce a počet řádků s hodnotou (hodnoty samotné ne — ty se
+ * nikam nevypisují).
+ */
+export function findFilledPersonalColumns(rows: { data: Record<string, unknown> }[]): { column: string; rows: number }[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row.data)) {
+      const column = BLOCKED_KEYS.get(normalizeKey(key));
+      if (column && isFilled(value)) counts.set(column, (counts.get(column) ?? 0) + 1);
+    }
+  }
+  return BLOCKED_PERSONAL_COLUMNS.filter((c) => counts.has(c)).map((c) => ({ column: c, rows: counts.get(c)! }));
+}
+
+/** Import odmítnutý kvůli osobním údajům v souboru (viz findFilledPersonalColumns). */
+export class PersonalDataInFileError extends Error {
+  constructor(public readonly filled: { column: string; rows: number }[]) {
+    super(
+      `Soubor obsahuje osobní údaje (${filled.map((f) => f.column).join(", ")}). ` +
+        "Nejdřív ze souboru smaž všechny osobní údaje, teprve potom ho nahraj."
+    );
+    this.name = "PersonalDataInFileError";
+  }
+}
+
 // Samostatné kontaktní sloupce (bez předpony MS:/Control:).
 const CONTACT_COLUMNS = new Set(["email", "e-mail", "mail", "phone", "phonenumber", "phone number", "telefon", "mobil"]);
 

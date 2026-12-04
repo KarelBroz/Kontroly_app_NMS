@@ -36,9 +36,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: { c
         <Card className="max-w-lg">
           <h2 className="mb-1 text-sm font-semibold text-slate-900">Osobní údaje v nahraných datech</h2>
           <p className="mb-4 text-sm text-slate-500">
-            Do appky nesmí přijít žádný osobní údaj shoppera ani kontrolorky. Při každém importu appka sloupce se
-            jmény, e-maily a telefony shopperů a kontrolorek zahodí, jména v odpovědích nahradí smyšlenými (se stejnou
-            formou kvůli kontrole formátu) a e-maily a telefony v textech zamaskuje.
+            Do appky nesmí přijít žádný osobní údaj shoppera ani kontrolorky. Soubor, který má vyplněný kterýkoli ze
+            sloupců MS: Firstname/Surname/Email/Phone nebo Control: Firstname/Surname/Email, appka odmítne (u všech
+            projektů). Prázdné sloupce zahodí, jména v odpovědích nahradí smyšlenými (se stejnou formou kvůli kontrole
+            formátu) a e-maily a telefony v textech zamaskuje.
           </p>
           {searchParams.cleaned && (
             <p className="mb-4 rounded-lg bg-brand-green-50 px-3 py-2 text-sm text-brand-green-700">

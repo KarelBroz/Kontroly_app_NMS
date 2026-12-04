@@ -195,6 +195,7 @@ export default async function WaveDetailPage({
     error?: string;
     imported?: string;
     pii?: string;
+    piiBlocked?: string;
     scenario?: string;
     status?: string;
     q?: string;
@@ -370,6 +371,18 @@ export default async function WaveDetailPage({
               Import hotový — {importedParts[0]} nových, {importedParts[1]} přeskočeno, {importedParts[2]}{" "}
               překontrolováno.
             </p>
+          )}
+          {searchParams.piiBlocked && (
+            <div role="alert" className="rounded-xl border-2 border-red-600 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <p className="text-base font-bold text-red-700">Import odmítnut — soubor obsahuje osobní údaje!</p>
+              <p className="mt-1">
+                Vyplněné sloupce: <strong>{searchParams.piiBlocked}</strong>. Nic se neuložilo.
+              </p>
+              <p className="mt-1 font-semibold">
+                Nejdřív ze souboru smaž všechny osobní údaje (vyprázdni nebo odstraň tyto sloupce) a teprve potom ho
+                nahraj znovu.
+              </p>
+            </div>
           )}
           {searchParams.pii && (
             <div className="rounded-xl border-2 border-red-600 bg-red-50 px-4 py-3 text-sm text-red-800">

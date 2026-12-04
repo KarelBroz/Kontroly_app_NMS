@@ -12,6 +12,8 @@ import {
   Flag,
   BarChart3,
   Archive,
+  UserCheck,
+  Lock,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { cn } from "@/lib/utils";
@@ -20,6 +22,8 @@ const NAV_ITEMS = [
   { href: "/", label: "Homepage", icon: Home },
   { href: "/projects", label: "Projekty", icon: FolderKanban },
   { href: "/statistics", label: "Statistiky", icon: BarChart3 },
+  // Archiv — uzamčeno, nejde otevřít (osobní údaje kontrolorek do appky nesmí)
+  { href: "/reviewers", label: "Databáze kontrolorů", icon: UserCheck, locked: true },
   { href: "/archiv", label: "Archiv šablon", icon: Archive },
   { href: "/settings", label: "Nastavení", icon: Settings },
   { href: "/users", label: "Správa uživatelů", icon: Users, adminOnly: true },
@@ -42,6 +46,20 @@ export function Sidebar({ userName, isAdmin }: { userName: string; isAdmin: bool
         {NAV_ITEMS.filter((item) => !("adminOnly" in item) || isAdmin).map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           const Icon = item.icon;
+          if ("locked" in item && item.locked) {
+            return (
+              <div
+                key={item.href}
+                aria-disabled="true"
+                title="Archivováno — uzamčeno, nejde otevřít."
+                className="flex cursor-not-allowed select-none items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400"
+              >
+                <Icon className="h-4 w-4" />
+                <span className="flex-1">{item.label}</span>
+                <Lock className="h-3.5 w-3.5" />
+              </div>
+            );
+          }
           return (
             <Link
               key={item.href}

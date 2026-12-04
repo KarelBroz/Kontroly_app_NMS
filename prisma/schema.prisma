@@ -235,6 +235,22 @@ model Visit {
   lastImportBatchId String?
   lastImportBatch   ImportBatch? @relation(fields: [lastImportBatchId], references: [id])
 
+  // ARCHIV (od 12/2026 se nevyplňuje ani nezobrazuje — osobní údaje
+  // kontrolorek do appky nesmí, viz src/lib/anonymize/anonymize.ts):
+  // externí kontrolor, co tuhle návštěvu ručně prošel PŘED importem do appky
+  // (sloupce Control: Firstname/Surname/Email v datech) — NENÍ uživatel
+  // appky, viz model Reviewer. Nezaměňovat s Finding.reviewedBy (kolega
+  // z NMS, co v appce potvrdil/zamítl konkrétní nález).
+  reviewerId String?
+  reviewer   Reviewer? @relation(fields: [reviewerId], references: [id])
+
+  // "zmrazený" počet nálezů hned po (pře)importu — výkon externího
+  // kontrolora v okamžiku, kdy data přišla. Pozdější ruční vyřešení nálezů
+  // v appce (Finding.status) už tohle zpětně nemění — viz
+  // src/lib/stats/reviewerStats.ts. Null = zatím nespočítáno (starší
+  // návštěva odsud, nebo se kontrolor dohledal jen zpětně bez re-kontroly).
+  initialFindingsCount Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -242,8 +258,31 @@ model Visit {
 
   @@unique([waveId, inspectionId])
   @@index([scenarioId])
+  @@index([reviewerId])
   @@index([lastImportBatchId])
   @@map("visits")
+}
+
+// ARCHIV — Databáze kontrolorů je od 12/2026 uzamčená (v liště zůstává jako
+// zamčená položka, nejde otevřít). Nové záznamy nevznikají a appka je nikde
+// nečte; tabulka zůstává jen jako archiv starých (pseudonymizovaných) dat.
+//
+// Externí kontrolor mystery shoppingu — ručně prochází návštěvy před jejich
+// zveřejněním/importem do appky. Identifikuje se e-mailem ze sloupců
+// "Control: Firstname/Surname/Email" v importu — při prvním výskytu emailu
+// se profil založí automaticky (viz src/lib/import/importVisits.ts). Nemá
+// vlastní přihlášení do appky, jen záznam v "Databázi kontrolorů".
+model Reviewer {
+  id        String   @id @default(cuid())
+  firstName String
+  lastName  String
+  email     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  visits Visit[]
+
+  @@map("reviewers")
 }
 
 enum RuleType {

@@ -3,9 +3,8 @@ import { ShieldAlert } from "lucide-react";
 /**
  * Výrazné červené upozornění u KAŽDÉHO nahrávání dat do appky — interní
  * pravidlo NMS: do appky nesmí přijít žádný osobní údaj shoppera (ani
- * externí kontrolorky). Appka sloupce s identitou shoppera/kontrolorky
- * při importu navíc sama zahazuje (src/lib/anonymize/anonymize.ts), ale
- * odpovědnost je na tom, kdo soubor nahrává.
+ * externí kontrolorky). Soubor s vyplněným MS:/Control: sloupcem appka
+ * odmítne (findFilledPersonalColumns v src/lib/anonymize/anonymize.ts).
  */
 export function PersonalDataWarning({ className = "" }: { className?: string }) {
   return (
@@ -20,8 +19,12 @@ export function PersonalDataWarning({ className = "" }: { className?: string }) 
         </p>
         <p className="mt-1">
           Před nahráním odstraň ze souboru <strong>všechny osobní údaje shopperů i kontrolorek</strong> — jména,
-          příjmení, e-maily a telefony (např. sloupce <strong>MS: Firstname / Surname / Email / Phone</strong> a{" "}
-          <strong>Control: Firstname / Surname / Email</strong>). Nahrávat smíš jen data bez osobních údajů.
+          příjmení, e-maily a telefony.
+        </p>
+        <p className="mt-1">
+          Sloupce <strong>MS: Firstname, MS: Surname, MS: Email, MS: Phone, Control: Firstname, Control: Surname</strong>{" "}
+          a <strong>Control: Email</strong> musí být prázdné nebo v souboru úplně chybět.{" "}
+          <strong>Pokud v nich bude cokoli vyplněné, appka import odmítne.</strong>
         </p>
       </div>
     </div>

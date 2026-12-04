@@ -1,7 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { ExcelCsvImportSource } from "./excelCsvImportSource";
 import { hashRowData, legacyHashRowData, stableStringify } from "./hash";
-import { anonymizeVisitData, isIdentityColumn } from "@/lib/anonymize/anonymize";
+import {
+  anonymizeVisitData,
+  findFilledPersonalColumns,
+  isIdentityColumn,
+  PersonalDataInFileError,
+} from "@/lib/anonymize/anonymize";
 import { computeFindingsForVisit, replaceFindings, saveFindings } from "@/lib/rules/runRules";
 
 export interface ImportResult {
@@ -42,6 +47,12 @@ export async function importVisitsFromFile(params: {
 
   const source = new ExcelCsvImportSource();
   const parsedRows = await source.parse(buffer, fileName);
+
+  // Pravidlo pro všechny projekty: když je v souboru vyplněný kterýkoli ze
+  // sloupců MS:/Control: s osobními údaji, celý import se odmítne — nic se
+  // neuloží. Chybějící sloupce nevadí.
+  const filledPersonal = findFilledPersonalColumns(parsedRows);
+  if (filledPersonal.length > 0) throw new PersonalDataInFileError(filledPersonal);
 
   // Osobní údaje (sloupce shoppera a kontrolorky se zahodí celé, jména
   // v odpovědích, e-maily a telefony v textech se nahradí) se odstraní hned

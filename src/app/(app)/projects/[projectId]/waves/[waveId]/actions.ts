@@ -6,6 +6,7 @@ import { Prisma, RuleType, FindingStatus } from "@prisma/client";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { importVisitsFromFile } from "@/lib/import/importVisits";
+import { PersonalDataInFileError } from "@/lib/anonymize/anonymize";
 import { rerunRulesForWave, rerunRulesForScenario } from "@/lib/rules/runRules";
 import { RULE_TYPE_LABELS } from "@/lib/rules/labels";
 import { fixMojibakeFileName } from "@/lib/fixMojibakeFileName";
@@ -66,6 +67,11 @@ export async function importWaveFile(projectId: string, waveId: string, formData
       uploadedById: user.id,
     });
   } catch (err) {
+    if (err instanceof PersonalDataInFileError) {
+      // soubor s osobními údaji — odmítnuto, nic se neuložilo
+      const blocked = err.filled.map((f) => `${f.column} (${f.rows} ř.)`).join(", ");
+      redirect(`${wavePath(projectId, waveId)}?piiBlocked=${encodeURIComponent(blocked)}`);
+    }
     console.error("importWaveFile failed", err);
     const message = err instanceof Error && err.message ? err.message : "neznámá chyba";
     redirect(
