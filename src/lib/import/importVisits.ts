@@ -1,8 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { ExcelCsvImportSource } from "./excelCsvImportSource";
 import { hashRowData, legacyHashRowData, stableStringify } from "./hash";
-import { anonymizeVisitData, isAnonymizationEnabled } from "@/lib/anonymize/anonymize";
-import { readControlReviewer } from "./controlFields";
+import { anonymizeVisitData, isIdentityColumn } from "@/lib/anonymize/anonymize";
 import { computeFindingsForVisit, replaceFindings, saveFindings } from "@/lib/rules/runRules";
 
 export interface ImportResult {
@@ -11,6 +10,8 @@ export interface ImportResult {
   rowsNew: number;
   rowsSkipped: number;
   rowsRechecked: number;
+  /** Sloupce s osobními údaji shoppera/kontrolorky, které soubor obsahoval a appka je zahodila. */
+  removedPersonalColumns: string[];
 }
 
 /**
@@ -20,8 +21,7 @@ export interface ImportResult {
  * daného scénáře), přeskočí ji (beze změny obsahu), nebo aktualizuje a
  * zkontroluje znovu (obsah, případně i scénář, se změnil).
  *
- * Výkonově dávkově: kontroloři a existující návštěvy se načtou/založí
- * NAJEDNOU (ne dotaz na každý řádek zvlášť) a nálezy se počítají v paměti a
+ * Výkonově dávkově: existující návštěvy se načtou NAJEDNOU (ne dotaz na každý řádek zvlášť) a nálezy se počítají v paměti a
  * ukládají přes createMany (ne jeden INSERT na každý nález) — u vlny s
  * stovkami návštěv jde o řádově méně dotazů do databáze.
  *
@@ -43,12 +43,16 @@ export async function importVisitsFromFile(params: {
   const source = new ExcelCsvImportSource();
   const parsedRows = await source.parse(buffer, fileName);
 
-  // Osobní údaje (shopper, kontrolor, jména v odpovědích, e-maily a telefony
-  // v textech) se odstraní hned po načtení — do databáze ani do nálezů se
-  // vůbec nedostanou. Viz src/lib/anonymize/anonymize.ts.
-  const anonymize = isAnonymizationEnabled();
-  const rows = anonymize ? parsedRows.map((row) => ({ ...row, data: anonymizeVisitData(row.data) })) : parsedRows;
-  const anonymizedAt = anonymize ? new Date() : null;
+  // Osobní údaje (sloupce shoppera a kontrolorky se zahodí celé, jména
+  // v odpovědích, e-maily a telefony v textech se nahradí) se odstraní hned
+  // po načtení — do databáze ani do nálezů se vůbec nedostanou. Běží vždy,
+  // viz src/lib/anonymize/anonymize.ts.
+  const removedPersonalColumns = new Set<string>();
+  for (const row of parsedRows) {
+    for (const key of Object.keys(row.data)) if (isIdentityColumn(key)) removedPersonalColumns.add(key);
+  }
+  const rows = parsedRows.map((row) => ({ ...row, data: anonymizeVisitData(row.data) }));
+  const anonymizedAt = new Date();
 
   const batch = await prisma.importBatch.create({
     data: { waveId, scenarioId, fileName, uploadedById, rowsTotal: rows.length },
@@ -59,40 +63,15 @@ export async function importVisitsFromFile(params: {
   for (const row of rows) rowsByInspectionId.set(row.inspectionId, row);
   const dedupedRows = [...rowsByInspectionId.values()];
 
-  // --- 1) kontroloři: najít/založit VŠECHNY najednou (místo dotazu na řádek) ---
-  const controlByInspectionId = new Map<string, ReturnType<typeof readControlReviewer>>();
-  const uniqueControls = new Map<string, { firstName: string; lastName: string; email: string }>();
-  for (const row of dedupedRows) {
-    const control = readControlReviewer(row.data);
-    controlByInspectionId.set(row.inspectionId, control);
-    if (control && !uniqueControls.has(control.email)) uniqueControls.set(control.email, control);
-  }
-  const reviewerIdByEmail = new Map<string, string>();
-  if (uniqueControls.size > 0) {
-    const emails = [...uniqueControls.keys()];
-    const existingReviewers = await prisma.reviewer.findMany({ where: { email: { in: emails } } });
-    for (const r of existingReviewers) reviewerIdByEmail.set(r.email, r.id);
-    const missing = emails.filter((e) => !reviewerIdByEmail.has(e));
-    if (missing.length > 0) {
-      await prisma.reviewer.createMany({
-        data: missing.map((e) => uniqueControls.get(e)!),
-        skipDuplicates: true,
-      });
-      const created = await prisma.reviewer.findMany({ where: { email: { in: missing } } });
-      for (const r of created) reviewerIdByEmail.set(r.email, r.id);
-    }
-  }
-
-  // --- 2) existující návštěvy téhle vlny NAJEDNOU (místo dotazu na řádek) ---
+  // --- 1) existující návštěvy téhle vlny NAJEDNOU (místo dotazu na řádek) ---
   const inspectionIds = dedupedRows.map((r) => r.inspectionId);
   const existingVisits = await prisma.visit.findMany({ where: { waveId, inspectionId: { in: inspectionIds } } });
   const existingByInspectionId = new Map(existingVisits.map((v) => [v.inspectionId, v]));
 
-  // --- 3) rozhodnout akci pro každý řádek (v paměti, beze čtení z DB) ---
-  const toCreate: { inspectionId: string; contentHash: string; data: Record<string, unknown>; reviewerId?: string }[] =
-    [];
-  const toRecheck: { id: string; contentHash: string; data: Record<string, unknown>; reviewerId?: string }[] = [];
-  const skipPatches: { id: string; reviewerId?: string; needsCount: boolean; contentHash?: string }[] = [];
+  // --- 2) rozhodnout akci pro každý řádek (v paměti, beze čtení z DB) ---
+  const toCreate: { inspectionId: string; contentHash: string; data: Record<string, unknown> }[] = [];
+  const toRecheck: { id: string; contentHash: string; data: Record<string, unknown> }[] = [];
+  const hashPatches: { id: string; contentHash: string }[] = [];
   let rowsSkipped = 0;
 
   for (const row of dedupedRows) {
@@ -101,12 +80,10 @@ export async function importVisitsFromFile(params: {
     // i hash tak vidí u nových, změněných i přepočítaných návštěv totéž.
     const data = JSON.parse(JSON.stringify(row.data)) as Record<string, unknown>;
     const contentHash = hashRowData(data);
-    const control = controlByInspectionId.get(row.inspectionId);
-    const reviewerId = control ? reviewerIdByEmail.get(control.email) : undefined;
     const existing = existingByInspectionId.get(row.inspectionId);
 
     if (!existing) {
-      toCreate.push({ inspectionId: row.inspectionId, contentHash, data, reviewerId });
+      toCreate.push({ inspectionId: row.inspectionId, contentHash, data });
       continue;
     }
 
@@ -118,24 +95,13 @@ export async function importVisitsFromFile(params: {
       stableStringify(existing.data) === stableStringify(data);
 
     if ((existing.contentHash === contentHash || unchangedLegacy) && existing.scenarioId === scenarioId) {
-      // beze změny obsahu se přeskakuje, ale doplníme, co u návštěvy ještě
-      // chybí ze starších importů (před zavedením Databáze kontrolorů/
-      // statistiky úspěšnosti) — kontrolora, a "zmrazený" počet nálezů.
-      const needsReviewerPatch = !!(reviewerId && existing.reviewerId !== reviewerId);
-      const needsCount = existing.initialFindingsCount === null;
-      if (needsReviewerPatch || needsCount || unchangedLegacy) {
-        skipPatches.push({
-          id: existing.id,
-          reviewerId: needsReviewerPatch ? reviewerId : undefined,
-          needsCount,
-          contentHash: unchangedLegacy ? contentHash : undefined,
-        });
-      }
+      // beze změny obsahu se přeskakuje (u starého hashe se jen přepíše na nový)
+      if (unchangedLegacy) hashPatches.push({ id: existing.id, contentHash });
       rowsSkipped++;
       continue;
     }
 
-    toRecheck.push({ id: existing.id, contentHash, data, reviewerId });
+    toRecheck.push({ id: existing.id, contentHash, data });
   }
 
   const rowsNew = toCreate.length;
@@ -152,7 +118,7 @@ export async function importVisitsFromFile(params: {
         })
       : null;
 
-  // --- 4) nové návštěvy: hromadně vytvořit, spočítat nálezy, hromadně uložit ---
+  // --- 3) nové návštěvy: hromadně vytvořit, spočítat nálezy, hromadně uložit ---
   if (toCreate.length > 0) {
     await prisma.visit.createMany({
       data: toCreate.map((r) => ({
@@ -163,7 +129,6 @@ export async function importVisitsFromFile(params: {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         data: r.data as any,
         lastImportBatchId: batch.id,
-        reviewerId: r.reviewerId,
         anonymizedAt,
       })),
     });
@@ -178,21 +143,10 @@ export async function importVisitsFromFile(params: {
         computeFindingsForVisit({ id: v.id, data: v.data, scenario: { data: scenario.data, rules: scenario.rules } })
       );
       await saveFindings(allDrafts);
-
-      const countByVisitId = new Map<string, number>();
-      for (const d of allDrafts) countByVisitId.set(d.visitId, (countByVisitId.get(d.visitId) ?? 0) + 1);
-      await Promise.all(
-        created.map((v) =>
-          prisma.visit.update({
-            where: { id: v.id },
-            data: { initialFindingsCount: countByVisitId.get(v.id) ?? 0 },
-          })
-        )
-      );
     }
   }
 
-  // --- 5) změněné návštěvy: aktualizovat data (různá u každé, nejde dávkově),
+  // --- 4) změněné návštěvy: aktualizovat data (různá u každé, nejde dávkově),
   // pak hromadně smazat staré a spočítat/uložit nové nálezy ---
   if (toRecheck.length > 0) {
     await Promise.all(
@@ -205,7 +159,6 @@ export async function importVisitsFromFile(params: {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             data: r.data as any,
             lastImportBatchId: batch.id,
-            reviewerId: r.reviewerId,
             anonymizedAt,
           },
         })
@@ -219,33 +172,12 @@ export async function importVisitsFromFile(params: {
         )
       : [];
     await replaceFindings({ waveId, where: { visitId: { in: toRecheck.map((r) => r.id) } } }, allDrafts);
-
-    if (scenario) {
-      const countByVisitId = new Map<string, number>();
-      for (const d of allDrafts) countByVisitId.set(d.visitId, (countByVisitId.get(d.visitId) ?? 0) + 1);
-      await Promise.all(
-        toRecheck.map((r) =>
-          prisma.visit.update({
-            where: { id: r.id },
-            data: { initialFindingsCount: countByVisitId.get(r.id) ?? 0 },
-          })
-        )
-      );
-    }
   }
 
-  // --- 6) přeskočené návštěvy s chybějícím doplněním (viz krok 3) ---
-  if (skipPatches.length > 0) {
+  // --- 5) přeskočené návštěvy se starým hashem (viz krok 2) ---
+  if (hashPatches.length > 0) {
     await Promise.all(
-      skipPatches.map(async (p) => {
-        const patch: { reviewerId?: string; initialFindingsCount?: number; contentHash?: string } = {};
-        if (p.reviewerId) patch.reviewerId = p.reviewerId;
-        if (p.contentHash) patch.contentHash = p.contentHash;
-        if (p.needsCount) {
-          patch.initialFindingsCount = await prisma.finding.count({ where: { visitId: p.id } });
-        }
-        await prisma.visit.update({ where: { id: p.id }, data: patch });
-      })
+      hashPatches.map((p) => prisma.visit.update({ where: { id: p.id }, data: { contentHash: p.contentHash } }))
     );
   }
 
@@ -260,5 +192,6 @@ export async function importVisitsFromFile(params: {
     rowsNew,
     rowsSkipped,
     rowsRechecked,
+    removedPersonalColumns: [...removedPersonalColumns],
   };
 }

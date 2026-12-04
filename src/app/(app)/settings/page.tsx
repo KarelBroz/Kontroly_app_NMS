@@ -1,22 +1,16 @@
 import { requireUser } from "@/lib/auth/session";
-import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
 import { LoadingSubmitButton } from "@/components/ui/LoadingSubmitButton";
-import { isAnonymizationEnabled, ANONYMIZED_EMAIL_DOMAIN } from "@/lib/anonymize/anonymize";
-import { anonymizeExistingData } from "./actions";
+import { countVisitsWithPersonalData } from "@/lib/personalData/legacyVisits";
+import { removePersonalDataFromExistingVisits } from "./actions";
 
-// převod starých dat (anonymizeExistingData) běží déle než výchozí limit
+// odstranění osobních údajů ze starých dat běží déle než výchozí limit
 export const maxDuration = 60;
 
-export default async function SettingsPage({ searchParams }: { searchParams: { anonymized?: string } }) {
+export default async function SettingsPage({ searchParams }: { searchParams: { cleaned?: string } }) {
   const user = await requireUser();
 
-  const [rawVisits, rawReviewers] = user.isAdmin
-    ? await Promise.all([
-        prisma.visit.count({ where: { anonymizedAt: null } }),
-        prisma.reviewer.count({ where: { NOT: { email: { endsWith: `@${ANONYMIZED_EMAIL_DOMAIN}` } } } }),
-      ])
-    : [0, 0];
+  const visitsWithPersonalData = user.isAdmin ? await countVisitsWithPersonalData() : 0;
 
   return (
     <div className="space-y-8">
@@ -40,26 +34,27 @@ export default async function SettingsPage({ searchParams }: { searchParams: { a
 
       {user.isAdmin && (
         <Card className="max-w-lg">
-          <h2 className="mb-1 text-sm font-semibold text-slate-900">Anonymizace osobních údajů</h2>
+          <h2 className="mb-1 text-sm font-semibold text-slate-900">Osobní údaje v nahraných datech</h2>
           <p className="mb-4 text-sm text-slate-500">
-            Nové importy {isAnonymizationEnabled() ? "se anonymizují automaticky" : "se teď NEanonymizují (ANONYMIZE_IMPORTS=off)"}:
-            shopper a kontrolor dostanou pseudonym, jména v odpovědích se nahradí smyšlenými (se stejnou formou kvůli
-            kontrole formátu) a e-maily a telefony v textech se zamaskují.
+            Do appky nesmí přijít žádný osobní údaj shoppera ani kontrolorky. Při každém importu appka sloupce se
+            jmény, e-maily a telefony shopperů a kontrolorek zahodí, jména v odpovědích nahradí smyšlenými (se stejnou
+            formou kvůli kontrole formátu) a e-maily a telefony v textech zamaskuje.
           </p>
-          {searchParams.anonymized && (
+          {searchParams.cleaned && (
             <p className="mb-4 rounded-lg bg-brand-green-50 px-3 py-2 text-sm text-brand-green-700">
-              {searchParams.anonymized}
+              {searchParams.cleaned}
             </p>
           )}
-          {rawVisits > 0 || rawReviewers > 0 ? (
-            <form action={anonymizeExistingData}>
-              <p className="mb-3 text-sm text-slate-700">
-                V původní podobě zbývá {rawVisits} návštěv a {rawReviewers} kontrolorů. Převod je nevratný.
+          {visitsWithPersonalData > 0 ? (
+            <form action={removePersonalDataFromExistingVisits}>
+              <p className="mb-3 text-sm font-medium text-red-700">
+                Ve {visitsWithPersonalData} dříve nahraných návštěvách ještě zbývají údaje shopperů nebo kontrolorek
+                (i pseudonymizované). Odstranění je nevratné.
               </p>
-              <LoadingSubmitButton pendingText="Anonymizuji…">Anonymizovat nahraná data</LoadingSubmitButton>
+              <LoadingSubmitButton pendingText="Odstraňuji…">Odstranit osobní údaje z nahraných dat</LoadingSubmitButton>
             </form>
           ) : (
-            <p className="text-sm text-slate-700">Všechna nahraná data jsou anonymní.</p>
+            <p className="text-sm text-slate-700">V nahraných datech nejsou žádné osobní údaje shopperů ani kontrolorek.</p>
           )}
         </Card>
       )}

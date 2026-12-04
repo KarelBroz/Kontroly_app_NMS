@@ -3,32 +3,27 @@ import { FIRST_NAMES, TITLES, fold } from "@/lib/rules/conditionCheck";
 import { isQuestionColumn } from "@/lib/rules/matchQuestion";
 
 /**
- * Anonymizace osobních údajů v importovaných datech (od 27. 11. 2026 na
- * přání Karla, dokud se nevypne proměnnou ANONYMIZE_IMPORTS=off).
+ * Ochrana osobních údajů v importovaných datech.
  *
- * - Mystery shopper (MS: Firstname/Surname/Email/Phone) → „MS 3F2A9C“,
- *   ms-3f2a9c@anonym.invalid, telefon smazaný.
- * - Externí kontrolor (Control: …) → „Kontrolor 7B01DE“,
- *   kontrolor-7b01de@anonym.invalid (Databáze kontrolorů tak funguje dál).
+ * Interní pravidlo NMS (12/2026): do appky nesmí přijít ŽÁDNÝ osobní údaj
+ * shoppera (jména, telefony, e-maily) — ani externí kontrolorky. Uživatel je
+ * má z exportu odstranit před nahráním (upozornění u každého uploadu, viz
+ * src/components/import/PersonalDataWarning.tsx); appka to navíc hlídá sama:
+ *
+ * - Sloupce s identitou shoppera / kontrolorky (MS: Firstname/Surname/Email/
+ *   Phone, Control: Firstname/Surname/Email, PhoneNumber, Email …) se
+ *   z řádku ÚPLNĚ ZAHODÍ — do databáze se nedostanou ani jako pseudonym.
  * - Jména v odpovědích (otázky, jejichž textace obsahuje „jméno“ — Tesco X6,
- *   Kooperativa X40) → smyšlené jméno se STEJNOU FORMOU: titul, velká/malá
- *   písmena, počet slov i pořadí jméno/příjmení zůstanou, takže kontrola
- *   formátu (pravidlo personName) dá stejný výsledek jako na originálu.
+ *   Kooperativa X40; jde o pracovníka pobočky, ne o shoppera) → smyšlené
+ *   jméno se STEJNOU FORMOU: titul, velká/malá písmena, počet slov i pořadí
+ *   jméno/příjmení zůstanou, takže kontrola formátu (pravidlo personName)
+ *   dá stejný výsledek jako na originálu.
  * - Ve všech ostatních textech se e-maily a telefonní čísla nahradí
  *   značkou [e-mail] / [telefon]. Jména uvnitř vět spolehlivě poznat nejde.
  *
- * Pseudonymy jsou deterministické (HMAC s tajným klíčem): stejný člověk má
- * vždy stejný pseudonym, opakovaný import se tedy dál páruje a statistiky
- * kontrolorů sedí. Bez klíče zpětně dohledat skutečnou osobu nejde.
- * Klíč: ANONYMIZATION_KEY, jinak NEXTAUTH_SECRET — po změně klíče by tíž
- * lidé dostali nové pseudonymy.
+ * Běží vždy, nejde vypnout. Smyšlená jména jsou deterministická (HMAC
+ * s klíčem ANONYMIZATION_KEY, jinak NEXTAUTH_SECRET).
  */
-
-export const ANONYMIZED_EMAIL_DOMAIN = "anonym.invalid";
-
-export function isAnonymizationEnabled(): boolean {
-  return process.env.ANONYMIZE_IMPORTS !== "off";
-}
 
 function secret(): string {
   const key = process.env.ANONYMIZATION_KEY || process.env.NEXTAUTH_SECRET;
@@ -38,21 +33,6 @@ function secret(): string {
 
 function digest(kind: string, value: string): Buffer {
   return createHmac("sha256", secret()).update(`${kind}:${fold(value.trim())}`).digest();
-}
-
-/** Krátký stabilní kód osoby, např. "3F2A9C". */
-export function pseudonymCode(kind: string, value: string): string {
-  return digest(kind, value).toString("hex").slice(0, 6).toUpperCase();
-}
-
-export function isAnonymizedEmail(email: string): boolean {
-  return email.trim().toLowerCase().endsWith(`@${ANONYMIZED_EMAIL_DOMAIN}`);
-}
-
-/** Pseudonymní kontrolor podle skutečného e-mailu (stejný výsledek při importu i při převodu starých dat). */
-export function reviewerPseudonym(email: string): { email: string; firstName: string; lastName: string } {
-  const code = pseudonymCode("control", email);
-  return { email: `kontrolor-${code.toLowerCase()}@${ANONYMIZED_EMAIL_DOMAIN}`, firstName: "Kontrolor", lastName: code };
 }
 
 // ---------- jména se zachovanou formou ----------
@@ -115,9 +95,7 @@ const PHONE_RE = /(?<![\d\w+-])(?:(?:\+|00)\s?42[01]\s?)?\d{3}\s?\d{3}\s?\d{3}(?
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T/;
 
 export function maskContacts(text: string): string {
-  return text
-    .replace(EMAIL_RE, (email) => (isAnonymizedEmail(email) ? email : "[e-mail]"))
-    .replace(PHONE_RE, "[telefon]");
+  return text.replace(EMAIL_RE, "[e-mail]").replace(PHONE_RE, "[telefon]");
 }
 
 // ---------- celý řádek importu ----------
@@ -133,51 +111,43 @@ export function isPersonNameColumn(header: string): boolean {
   return fold(label).includes("jmen");
 }
 
-function readString(data: Record<string, unknown>, wanted: string): string {
+// Samostatné kontaktní sloupce (bez předpony MS:/Control:).
+const CONTACT_COLUMNS = new Set(["email", "e-mail", "mail", "phone", "phonenumber", "phone number", "telefon", "mobil"]);
+
+/**
+ * Sloupec s identitou shoppera nebo externí kontrolorky — "MS: Firstname",
+ * "MS: Surname", "MS: Email", "MS: Phone", "Control: Firstname/Surname/Email",
+ * "PhoneNumber", "Email" … Takový sloupec se při importu celý zahodí.
+ */
+export function isIdentityColumn(header: string): boolean {
+  const k = normalizeKey(header);
+  if (CONTACT_COLUMNS.has(k)) return true;
+  const m = /^(ms|shopper|control|kontrol\p{L}*):(.*)$/u.exec(k);
+  if (!m) return false;
+  const rest = m[2].replace(/[\s_-]+/g, "");
+  return /name|jmen|prijmen|příjmen|mail|phone|tel/.test(rest);
+}
+
+/** Kopie dat bez sloupců s identitou shoppera/kontrolorky + seznam zahozených sloupců. */
+export function stripIdentityColumns<T extends Record<string, unknown>>(data: T): { data: T; removed: string[] } {
+  const out: Record<string, unknown> = {};
+  const removed: string[] = [];
   for (const [key, value] of Object.entries(data)) {
-    if (normalizeKey(key) === wanted && typeof value === "string") return value.trim();
+    if (isIdentityColumn(key)) removed.push(key);
+    else out[key] = value;
   }
-  return "";
+  return { data: out as T, removed };
 }
 
 /**
- * Vrátí kopii dat návštěvy bez osobních údajů. Je idempotentní: už
- * anonymizovaná data (e-maily @anonym.invalid) nechá, jak jsou — kromě jmen
- * v odpovědích, proto se převod starých dat hlídá přes Visit.anonymizedAt.
+ * Vrátí kopii dat návštěvy bez osobních údajů (viz popis nahoře). Jména
+ * v odpovědích se při opakovaném spuštění nahradí znovu (jiným smyšleným
+ * jménem) — u už anonymizovaných návštěv proto stačí stripIdentityColumns.
  */
 export function anonymizeVisitData<T extends Record<string, unknown>>(data: T): T {
-  const msEmail = readString(data, "ms:email");
-  const msIdentity = msEmail || `${readString(data, "ms:firstname")} ${readString(data, "ms:surname")}`.trim();
-  const msAlready = isAnonymizedEmail(msEmail);
-  const msCode = msIdentity && !msAlready ? pseudonymCode("ms", msIdentity) : "";
-
-  const controlEmail = readString(data, "control:email");
-  const controlAlready = isAnonymizedEmail(controlEmail);
-  const reviewer = controlEmail && !controlAlready ? reviewerPseudonym(controlEmail) : null;
-
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    const k = normalizeKey(key);
+  for (const [key, value] of Object.entries(stripIdentityColumns(data).data)) {
     const isText = typeof value === "string" && value.trim() !== "";
-
-    if (k === "ms:firstname" || k === "ms:surname" || k === "ms:email") {
-      if (!isText || msAlready || !msCode) out[key] = value;
-      else if (k === "ms:firstname") out[key] = "MS";
-      else if (k === "ms:surname") out[key] = msCode;
-      else out[key] = `ms-${msCode.toLowerCase()}@${ANONYMIZED_EMAIL_DOMAIN}`;
-      continue;
-    }
-    if (k === "ms:phone" || k === "phonenumber") {
-      out[key] = value === null || value === undefined || String(value).trim() === "" || String(value).trim() === "-" ? value : "";
-      continue;
-    }
-    if (k === "control:firstname" || k === "control:surname" || k === "control:email") {
-      if (!isText || !reviewer) out[key] = value;
-      else if (k === "control:firstname") out[key] = reviewer.firstName;
-      else if (k === "control:surname") out[key] = reviewer.lastName;
-      else out[key] = reviewer.email;
-      continue;
-    }
     if (isText && isPersonNameColumn(key)) {
       out[key] = maskContacts(pseudonymizePersonName(value as string));
       continue;

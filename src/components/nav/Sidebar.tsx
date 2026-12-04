@@ -11,7 +11,6 @@ import {
   ClipboardCheck,
   Flag,
   BarChart3,
-  UserCheck,
   Archive,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
@@ -21,7 +20,6 @@ const NAV_ITEMS = [
   { href: "/", label: "Homepage", icon: Home },
   { href: "/projects", label: "Projekty", icon: FolderKanban },
   { href: "/statistics", label: "Statistiky", icon: BarChart3 },
-  { href: "/reviewers", label: "Databáze kontrolorů", icon: UserCheck },
   { href: "/archiv", label: "Archiv šablon", icon: Archive },
   { href: "/settings", label: "Nastavení", icon: Settings },
   { href: "/users", label: "Správa uživatelů", icon: Users, adminOnly: true },

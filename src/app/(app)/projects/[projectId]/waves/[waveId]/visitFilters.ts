@@ -3,7 +3,6 @@ import { RuleType, SystemCheckType, type Prisma } from "@prisma/client";
 /** Filtry nad seznamem návštěv vlny — sdílené mezi stránkou vlny (zobrazení) a exportem do Excelu. */
 export interface VisitFilterParams {
   scenario?: string;
-  reviewer?: string;
   q?: string;
   // Typ chyby — hodnota RuleType (např. "REQUIRED"), nebo systémová kontrola
   // s předponou "SYS_" (např. "SYS_GRAMMAR") — viz encodeFindingTypeValue/
@@ -19,9 +18,6 @@ export function buildVisitWhere(waveId: string, params: VisitFilterParams): Pris
 
   if (params.scenario && params.scenario !== "all") {
     where.scenarioId = params.scenario;
-  }
-  if (params.reviewer && params.reviewer !== "all") {
-    where.reviewerId = params.reviewer;
   }
   const q = params.q ? params.q.trim() : "";
   if (q) {

@@ -15,11 +15,6 @@ function readValue(data: Record<string, unknown>, wantedKey: string): string {
   return "";
 }
 
-/** Jméno shoppera (mystery shopper) — sloupce "MS: Firstname" / "MS: Surname". Prázdný řetězec, když chybí. */
-export function shopperName(data: Record<string, unknown>): string {
-  return [readValue(data, "ms:firstname"), readValue(data, "ms:surname")].filter(Boolean).join(" ");
-}
-
 /** Název pobočky — sloupec "Name" (např. "326 - Lidl, Znojmo"). Prázdný řetězec, když chybí. */
 export function branchName(data: Record<string, unknown>): string {
   return readValue(data, "name");

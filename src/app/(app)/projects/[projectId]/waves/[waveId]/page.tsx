@@ -30,9 +30,10 @@ import { importWaveFile, rerunWave, deleteImportBatch } from "./actions";
 import { buildVisitWhere } from "./visitFilters";
 import { FindingRow } from "./FindingRow";
 import { AutoSubmitSelect } from "./AutoSubmitSelect";
-import { branchName, shopperName } from "@/lib/visits/visitInfo";
+import { branchName } from "@/lib/visits/visitInfo";
 import { buildQuestionLabels, formatQuestionLine, secondaryQuestionCode } from "@/lib/rules/questionLabels";
 import { requireUser } from "@/lib/auth/session";
+import { PersonalDataWarning, PersonalDataConfirm } from "@/components/import/PersonalDataWarning";
 
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [
@@ -154,18 +155,6 @@ function findingQuestionCode(finding: {
   return null;
 }
 
-/** "Kontrolor: Jméno Příjmení | Shopper: Jméno Příjmení" — části, které data neznají, se vynechají. */
-function visitPeopleLabel(
-  reviewer: { firstName: string; lastName: string } | null,
-  data: Record<string, unknown>
-): string | null {
-  const parts: string[] = [];
-  if (reviewer) parts.push(`Kontrolor: ${reviewer.firstName} ${reviewer.lastName}`.trim());
-  const shopper = shopperName(data);
-  if (shopper) parts.push(`Shopper: ${shopper}`);
-  return parts.length > 0 ? parts.join(" | ") : null;
-}
-
 /** Řádky "KÓD – znění otázky" pod textem nálezu (hlavní otázka pravidla/překlepu + případná navazující). */
 function findingQuestionLines(
   finding: {
@@ -205,9 +194,9 @@ export default async function WaveDetailPage({
   searchParams: {
     error?: string;
     imported?: string;
+    pii?: string;
     scenario?: string;
     status?: string;
-    reviewer?: string;
     q?: string;
     sort?: string;
     page?: string;
@@ -236,16 +225,10 @@ export default async function WaveDetailPage({
   const totalOpenFindingsCount = await prisma.finding.count({
     where: { status: FindingStatus.OPEN, visit: { waveId: wave.id } },
   });
-  const reviewerOptions = await prisma.reviewer.findMany({
-    where: { visits: { some: { waveId: wave.id } } },
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-    select: { id: true, firstName: true, lastName: true },
-  });
 
   const statusFilter = searchParams.status && searchParams.status !== "all" ? searchParams.status : "all";
   const visitWhere = buildVisitWhere(wave.id, {
     scenario: searchParams.scenario,
-    reviewer: searchParams.reviewer,
     q: searchParams.q,
     findingType: searchParams.findingType,
   });
@@ -255,7 +238,6 @@ export default async function WaveDetailPage({
     orderBy: { updatedAt: "desc" },
     include: {
       scenario: { include: { scenarioTemplate: true } },
-      reviewer: true,
       findings: { include: { rule: true, reviewedBy: true }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -263,7 +245,6 @@ export default async function WaveDetailPage({
   const importedParts = searchParams.imported?.split("-") ?? null;
   const hasActiveFilters = Boolean(
     (searchParams.scenario && searchParams.scenario !== "all") ||
-      (searchParams.reviewer && searchParams.reviewer !== "all") ||
       (searchParams.status && searchParams.status !== "all") ||
       (searchParams.findingType && searchParams.findingType !== "all") ||
       (searchParams.q && searchParams.q.trim())
@@ -333,7 +314,6 @@ export default async function WaveDetailPage({
   // Query string pro odkazy stránkování/exportu — zachová aktuální filtry.
   const filterQuery = new URLSearchParams();
   if (searchParams.scenario && searchParams.scenario !== "all") filterQuery.set("scenario", searchParams.scenario);
-  if (searchParams.reviewer && searchParams.reviewer !== "all") filterQuery.set("reviewer", searchParams.reviewer);
   if (searchParams.status && searchParams.status !== "all") filterQuery.set("status", searchParams.status);
   if (searchParams.findingType && searchParams.findingType !== "all")
     filterQuery.set("findingType", searchParams.findingType);
@@ -391,6 +371,15 @@ export default async function WaveDetailPage({
               překontrolováno.
             </p>
           )}
+          {searchParams.pii && (
+            <div className="rounded-xl border-2 border-red-600 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <p className="font-bold">Nahraný soubor obsahoval osobní údaje!</p>
+              <p className="mt-1">
+                Appka je do databáze neuložila — zahodila sloupce: <strong>{searchParams.pii}</strong>. Příště je prosím
+                ze souboru odstraň ještě před nahráním.
+              </p>
+            </div>
+          )}
 
           {/* Import dat */}
           <Card className="border-l-4 border-l-brand-blue-400">
@@ -408,6 +397,7 @@ export default async function WaveDetailPage({
                 </LoadingSubmitButton>
               </form>
             </div>
+            <PersonalDataWarning className="mb-4" />
             <form
               action={importWaveFile.bind(null, wave.projectId, wave.id)}
               className="flex flex-wrap items-end gap-4"
@@ -443,6 +433,9 @@ export default async function WaveDetailPage({
                 />
               </div>
               <LoadingSubmitButton pendingText="Chvilku strpění…">Nahrát a zkontrolovat</LoadingSubmitButton>
+              <div className="basis-full">
+                <PersonalDataConfirm />
+              </div>
             </form>
 
             {wave.importBatches.length > 0 && (
@@ -520,18 +513,6 @@ export default async function WaveDetailPage({
                   <Label htmlFor="status">Stav</Label>
                   <AutoSubmitSelect id="status" name="status" defaultValue={statusFilter} options={STATUS_OPTIONS} />
                 </div>
-                <div className="w-44">
-                  <Label htmlFor="reviewer">Kontrolor</Label>
-                  <AutoSubmitSelect
-                    id="reviewer"
-                    name="reviewer"
-                    defaultValue={searchParams.reviewer ?? "all"}
-                    options={[
-                      { value: "all", label: "Všichni" },
-                      ...reviewerOptions.map((r) => ({ value: r.id, label: `${r.firstName} ${r.lastName}` })),
-                    ]}
-                  />
-                </div>
                 <div className="w-48">
                   <Label htmlFor="sort">Řadit</Label>
                   <AutoSubmitSelect id="sort" name="sort" defaultValue={sortMode} options={SORT_OPTIONS} />
@@ -602,7 +583,6 @@ export default async function WaveDetailPage({
                   const isEmpty = isVisitDataEmpty(visitData);
                   const branch = branchName(visitData);
                   const visitTitle = branch ? `${visit.inspectionId} - ${branch}` : visit.inspectionId;
-                  const people = visitPeopleLabel(visit.reviewer, visitData);
                   const questionLabels = buildQuestionLabels(visitData);
 
                   if (isEmpty) {
@@ -615,7 +595,6 @@ export default async function WaveDetailPage({
                           <span className="font-medium">{visitTitle}</span>
                           <span className="text-xs">
                             · {visit.scenario.scenarioTemplate.name} · zatím bez odpovědí
-                            {people && <> · {people}</>}
                           </span>
                         </div>
                       </div>
@@ -630,7 +609,6 @@ export default async function WaveDetailPage({
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-semibold text-slate-900">{visitTitle}</span>
                           <span className="text-xs text-slate-400">· {visit.scenario.scenarioTemplate.name}</span>
-                          {people && <span className="text-xs text-slate-400">· {people}</span>}
                           {openFindings.length > 0 && (
                             <Badge tone="red">
                               {openFindings.length} {openFindings.length === 1 ? "nález" : "nálezy"}

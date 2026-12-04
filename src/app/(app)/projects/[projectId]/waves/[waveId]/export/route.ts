@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { RULE_TYPE_LABELS, SYSTEM_CHECK_LABELS } from "@/lib/rules/labels";
 import { SystemCheckType } from "@prisma/client";
 import { buildVisitWhere } from "../visitFilters";
-import { branchName, shopperName } from "@/lib/visits/visitInfo";
+import { branchName } from "@/lib/visits/visitInfo";
 import { buildQuestionLabels, questionText } from "@/lib/rules/questionLabels";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -17,7 +17,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 /**
  * Export nálezů vlny do Excelu (.xlsx) — jeden řádek = jeden nález, jde
- * stáhnout se stejnými filtry (scénář/kontrolor/hledání), jaké má aktuálně
+ * stáhnout se stejnými filtry (scénář/typ chyby/hledání), jaké má aktuálně
  * nastavené stránka vlny.
  */
 export async function GET(request: NextRequest, context: { params: { projectId: string; waveId: string } }) {
@@ -40,7 +40,6 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
   const url = new URL(request.url);
   const visitWhere = buildVisitWhere(wave.id, {
     scenario: url.searchParams.get("scenario") || undefined,
-    reviewer: url.searchParams.get("reviewer") || undefined,
     q: url.searchParams.get("q") || undefined,
     findingType: url.searchParams.get("findingType") || undefined,
   });
@@ -50,7 +49,6 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
     orderBy: { inspectionId: "asc" },
     include: {
       scenario: { include: { scenarioTemplate: true } },
-      reviewer: true,
       findings: { include: { rule: true, reviewedBy: true }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -61,7 +59,6 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
     const visitData = visit.data as Record<string, unknown>;
     const questionLabels = buildQuestionLabels(visitData);
     const branch = branchName(visitData);
-    const shopper = shopperName(visitData);
     for (const finding of visit.findings) {
       let questionCode = "";
       let errorSpot = "";
@@ -86,15 +83,12 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
         typeLabel = SYSTEM_CHECK_LABELS[finding.systemCheck] || "Systémová kontrola";
       }
 
-      const reviewerName = visit.reviewer ? (visit.reviewer.firstName + " " + visit.reviewer.lastName).trim() : "";
       const reviewedByName = finding.reviewedBy ? finding.reviewedBy.name || finding.reviewedBy.email || "" : "";
 
       const row: Record<string, string> = {};
       row["ID kontroly"] = visit.inspectionId;
       row["Pobocka"] = branch;
       row["Scenar"] = visit.scenario.scenarioTemplate.name;
-      row["Kontrolor"] = reviewerName;
-      row["Shopper"] = shopper;
       row["Kod otazky"] = questionCode;
       row["Nazev otazky"] = questionText(questionLabels, questionCode) ?? "";
       row["Typ nalezu"] = typeLabel;

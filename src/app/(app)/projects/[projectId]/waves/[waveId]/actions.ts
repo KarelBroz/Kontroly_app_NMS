@@ -35,6 +35,16 @@ export async function importWaveFile(projectId: string, waveId: string, formData
     redirect(`${wavePath(projectId, waveId)}?error=${encodeURIComponent("Vyber soubor (.xlsx nebo .csv).")}`);
   }
 
+  // Interní pravidlo NMS: do appky nesmí přijít žádný osobní údaj shoppera —
+  // nahrávající to musí výslovně potvrdit (zaškrtávátko u formuláře).
+  if (formData.get("noPersonalData") !== "yes") {
+    redirect(
+      `${wavePath(projectId, waveId)}?error=${encodeURIComponent(
+        "Potvrď prosím, že soubor neobsahuje žádné osobní údaje shopperů ani kontrolorek."
+      )}`
+    );
+  }
+
   // Scénář musí patřit téhle vlně (zastaralý formulář v jiné záložce apod.).
   const scenario = await prisma.scenario.findFirst({ where: { id: scenarioId, waveId }, select: { id: true } });
   if (!scenario) {
@@ -64,8 +74,12 @@ export async function importWaveFile(projectId: string, waveId: string, formData
   }
 
   revalidatePath(wavePath(projectId, waveId));
+  const piiParam =
+    result.removedPersonalColumns.length > 0
+      ? `&pii=${encodeURIComponent(result.removedPersonalColumns.join(", "))}`
+      : "";
   redirect(
-    `${wavePath(projectId, waveId)}?imported=${result.rowsNew}-${result.rowsSkipped}-${result.rowsRechecked}`
+    `${wavePath(projectId, waveId)}?imported=${result.rowsNew}-${result.rowsSkipped}-${result.rowsRechecked}${piiParam}`
   );
 }
 
