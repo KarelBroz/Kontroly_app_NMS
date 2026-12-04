@@ -41,8 +41,9 @@ export type Condition =
   | { q: string; equals: string[] }
   // text obsahuje aspoň jedno klíčové slovo (bez diakritiky a velikosti písmen, i část slova)
   | { q: string; containsAny: string[] }
-  // text odpovídá regulárnímu výrazu (bez ohledu na velikost písmen); `label` = čitelný popis do zprávy
-  | { q: string; matches: string; label?: string }
+  // text odpovídá regulárnímu výrazu (bez ohledu na velikost písmen); `label` = čitelný popis do zprávy;
+  // `flags` přepíše výchozí příznaky výrazu "i" (např. "u" = rozlišovat velká písmena, \p{Lu})
+  | { q: string; matches: string; label?: string; flags?: string }
   // vyplněný text má aspoň N znaků (prázdný projde — to řeší `is: "filled"`)
   | { q: string; minLength: number }
   // vyplněný text není výplňová odpověď ("-", ".", "x", "nevím", "viz výše", "ok", jen číslo)
@@ -65,6 +66,12 @@ export type Condition =
   // některá otevřená (textová) odpověď dotazníku obsahuje aspoň jedno klíčové
   // slovo — prohledá všechny sloupce otázek kromě `except`
   | { textsMention: string[]; except?: string[] }
+  // některá otevřená (textová) odpověď odpovídá regulárnímu výrazu — jako
+  // textsMention, ale s výrazem (výchozí příznaky "iu"; "u" = rozlišovat velká písmena)
+  | { textsMatch: string; except?: string[]; label?: string; flags?: string }
+  // některá otevřená odpověď obsahuje křestní jméno (velkým písmenem, ze seznamu
+  // FIRST_NAMES) nebo oslovení s příjmením („paní Nováková“, „pan Novák“)
+  | { textsMentionName: true; except?: string[] }
   // čas (hh:mm) je `min`–`max` minut po čase v jiném poli (např. odchod po příchodu);
   // když jeden z časů nejde přečíst, podmínka se neposuzuje (projde)
   | { q: string; timeAfter: { of: string; minMinutes?: number; maxMinutes?: number } }
@@ -337,6 +344,37 @@ function textMentions(data: VisitData, keywords: string[], except?: string[]): A
   return found;
 }
 
+/** Zmínky podle regulárního výrazu: [kód otázky, úryvek textu kolem shody]. */
+function textMatches(data: VisitData, pattern: string, flags: string, except?: string[]): Array<[string, string]> {
+  const re = new RegExp(pattern, flags);
+  const found: Array<[string, string]> = [];
+  for (const [code, text] of openTextAnswers(data, except)) {
+    const m = re.exec(text);
+    if (!m) continue;
+    const from = Math.max(0, m.index - 25);
+    const to = Math.min(text.length, m.index + m[0].length + 25);
+    found.push([code, `${from > 0 ? "…" : ""}${text.slice(from, to)}${to < text.length ? "…" : ""}`]);
+  }
+  return found;
+}
+
+const SALUTATION_NAME_RE = /(?<!\p{L})(?:[Pp]an|[Pp]aní|[Pp]ane|[Ss]lečn[aouy])\s+\p{Lu}\p{Ll}+/u.source;
+
+/** Zmínky jmen v textech: křestní jméno velkým písmenem nebo oslovení s příjmením. */
+function nameMentions(data: VisitData, except?: string[]): Array<[string, string]> {
+  const found = textMatches(data, SALUTATION_NAME_RE, "u", except);
+  const seen = new Set(found.map(([code]) => code));
+  for (const [code, text] of openTextAnswers(data, except)) {
+    if (seen.has(code)) continue;
+    const m = Array.from(text.matchAll(/\p{Lu}\p{Ll}+/gu)).find((w) => FIRST_NAMES.has(fold(w[0])));
+    if (!m || m.index === undefined) continue;
+    const from = Math.max(0, m.index - 25);
+    const to = Math.min(text.length, m.index + m[0].length + 25);
+    found.push([code, `${from > 0 ? "…" : ""}${text.slice(from, to)}${to < text.length ? "…" : ""}`]);
+  }
+  return found;
+}
+
 // ---------- vyhodnocení ----------
 
 export function evaluate(cond: Condition, data: VisitData): boolean {
@@ -350,6 +388,8 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
   }
   if ("texts" in cond) return similarPairs(cond.texts, cond.maxPairSimilarity, data).length === 0;
   if ("textsMention" in cond) return textMentions(data, cond.textsMention, cond.except).length > 0;
+  if ("textsMatch" in cond) return textMatches(data, cond.textsMatch, cond.flags ?? "iu", cond.except).length > 0;
+  if ("textsMentionName" in cond) return nameMentions(data, cond.except).length > 0;
 
   const text = rawText(data, cond.q);
   if ("is" in cond) return cond.is === "filled" ? text !== "" : text === "";
@@ -371,7 +411,7 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
     const folded = fold(text);
     return cond.containsAny.some((kw) => folded.includes(fold(kw)));
   }
-  if ("matches" in cond) return new RegExp(cond.matches, "i").test(text);
+  if ("matches" in cond) return new RegExp(cond.matches, cond.flags ?? "i").test(text);
   if ("minLength" in cond) return text === "" || text.length >= cond.minLength;
   if ("notFiller" in cond) return text === "" || !FILLER_RE.test(fold(text));
   if ("durationMinutes" in cond) {
@@ -455,6 +495,8 @@ export function describe(cond: Condition): string {
   if ("range" in cond) return `${cond.range[0]}–${cond.range[1]} ${cond.is === "empty" ? "prázdné" : "vyplněné"}`;
   if ("texts" in cond) return `texty se neopakují (podobnost max. ${pct(cond.maxPairSimilarity)})`;
   if ("textsMention" in cond) return `některý text zmiňuje „${cond.textsMention.join("“ / „")}“`;
+  if ("textsMatch" in cond) return `některý text obsahuje ${cond.label ?? `vzor ${cond.textsMatch}`}`;
+  if ("textsMentionName" in cond) return "některý text obsahuje jméno";
   const q = cond.q;
   if ("is" in cond) return `${q} ${cond.is === "empty" ? "prázdné" : "vyplněné"}`;
   if ("codeIn" in cond) return `${q} = ${cond.codeIn.join(" / ")}`;
@@ -520,6 +562,13 @@ function explainFailure(cond: Condition, data: VisitData): string[] {
     if ("textsMention" in inner) {
       const found = textMentions(data, inner.textsMention, inner.except);
       return [`zmínka v textu: ${found.map(([code, snippet]) => `${code} „${snippet}“`).join("; ")}`];
+    }
+    if ("textsMatch" in inner || "textsMentionName" in inner) {
+      const found =
+        "textsMatch" in inner
+          ? textMatches(data, inner.textsMatch, inner.flags ?? "iu", inner.except)
+          : nameMentions(data, inner.except);
+      return [`v textu: ${found.map(([code, snippet]) => `${code} „${snippet}“`).join("; ")}`];
     }
     if ("q" in inner && "containsAny" in inner) {
       const folded = fold(rawText(data, inner.q));
