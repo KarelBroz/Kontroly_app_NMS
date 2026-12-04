@@ -127,9 +127,12 @@ const BANKER_F = `${W0}bank[eé][řr]k(a|y|u|ou|ce|o)${W1}`;
 const OTHER_STAFF = "(?![^.!?]{0,30}(recep|poklad|ředitel|reditel|ostrah|security|vrátn|uklíze))";
 // „poradce/poradkyně“ smí být jen tehdy, když je to pozice z X09 (Poradce, Podnikatelský
 // poradce, Osobní poradce) — hlídá ho zvlášť B05
+// …a taky když o kus dřív ve stejném textu padla pokladna/recepce („vyřešila to pracovnice
+// pokladny… zeptal jsem se pracovnice, jestli…“ — pořád jde o pracovnici pokladny, 12/2026)
+const OTHER_STAFF_BEFORE = "(?<!(recep|poklad|ředitel|reditel|ostrah|security|vrátn|uklíze)[\\s\\S]{0,200})";
 const ADVISOR_WORDS = `${W0}(poradc(e|em)|poradkyn(ě|i|í))${W1}${OTHER_STAFF}`;
 const X09_ADVISOR = ["o0", "o4", "o10"];
-const WORKER_WORDS = `${W0}(pracovník(a|ovi|em|u)?|pracovnic(e|i|í)|zaměstnan(ec|ce|cem|kyn\\p{L}*)|úředník(a|em)?|úřednic\\p{L}*|referent(a|em|ka|ku|kou)?|paní|pán|pana|panem|slečn\\p{L}*|mladík\\p{L}*|mladý muž|mladá žena|mladou ženou)${W1}${OTHER_STAFF}`;
+const WORKER_WORDS = `${OTHER_STAFF_BEFORE}${W0}(pracovník(a|ovi|em|u)?|pracovnic(e|i|í)|zaměstnan(ec|ce|cem|kyn\\p{L}*)|úředník(a|em)?|úřednic\\p{L}*|referent(a|em|ka|ku|kou)?|paní|pán|pana|panem|slečn\\p{L}*|mladík\\p{L}*|mladý muž|mladá žena|mladou ženou)${W1}${OTHER_STAFF}`;
 // X06: ženské příjmení (-ová, -á) — přežije i pseudonymizaci jména
 const X06_FEMALE = `\\p{L}(ová|á)${W1}`;
 // shopper o sobě v 1. osobě: muž / žena
