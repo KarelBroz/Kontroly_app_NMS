@@ -118,7 +118,11 @@ const BANKER_F = `${W0}bank[eé][řr]k(a|y|u|ou|ce|o)${W1}`;
 // pracovníky (recepce, pokladna, ředitel, ostraha) nechat, proto výjimka podle okolí;
 // jen jednotné číslo („všichni poradci“, „zaměstnanci pobočky“ jsou obecně v pořádku)
 const OTHER_STAFF = "(?![^.!?]{0,30}(recep|poklad|ředitel|reditel|ostrah|security|vrátn|uklíze))";
-const WORKER_WORDS = `${W0}(poradc(e|em)|poradkyn(ě|i|í)|pracovník(a|ovi|em|u)?|pracovnic(e|i|í)|zaměstnan(ec|ce|cem|kyn\\p{L}*)|úředník(a|em)?|úřednic\\p{L}*|referent(a|em|ka|ku|kou)?|paní|pán|pana|panem|slečn\\p{L}*|mladík\\p{L}*|mladý muž|mladá žena|mladou ženou)${W1}${OTHER_STAFF}`;
+// „poradce/poradkyně“ smí být jen tehdy, když je to pozice z X09 (Poradce, Podnikatelský
+// poradce, Osobní poradce) — hlídá ho zvlášť B05
+const ADVISOR_WORDS = `${W0}(poradc(e|em)|poradkyn(ě|i|í))${W1}${OTHER_STAFF}`;
+const X09_ADVISOR = ["o0", "o4", "o10"];
+const WORKER_WORDS = `${W0}(pracovník(a|ovi|em|u)?|pracovnic(e|i|í)|zaměstnan(ec|ce|cem|kyn\\p{L}*)|úředník(a|em)?|úřednic\\p{L}*|referent(a|em|ka|ku|kou)?|paní|pán|pana|panem|slečn\\p{L}*|mladík\\p{L}*|mladý muž|mladá žena|mladou ženou)${W1}${OTHER_STAFF}`;
 // X06: ženské příjmení (-ová, -á) — přežije i pseudonymizaci jména
 const X06_FEMALE = `\\p{L}(ová|á)${W1}`;
 // shopper o sobě v 1. osobě: muž / žena
@@ -128,8 +132,10 @@ const NOTHING_WRONG = "nenastala situace";
 
 function bankerRules() {
   return [
-    rule("B01", "Pracovník, se kterým shopper jednal, má být v textech jen „bankéř“ / „bankéřka“ (ne poradce, pracovnice, paní…)", M, "X06",
+    rule("B01", "Pracovník, se kterým shopper jednal, má být v textech jen „bankéř“ / „bankéřka“ (ne pracovnice, paní, zaměstnanec…)", M, "X06",
       undefined, not(texts(WORKER_WORDS, "jiné označení než bankéř/bankéřka", ["X06", "X02"]))),
+    rule("B05", "„Poradce/poradkyně“ jen u pozice poradce v X09 (Poradce, Podnikatelský, Osobní) – jinak „bankéř/bankéřka“", M, "X09",
+      not(code("X09", ...X09_ADVISOR)), not(texts(ADVISOR_WORDS, "„poradce/poradkyně“", ["X06", "X02"]))),
     rule("B02", "Jméno pracovníka smí být jen v X06 – v textu ho nahradit „bankéř/bankéřka“", M, "X06",
       undefined, not({ textsMentionName: true, except: ["X06"] })),
     rule("B03", "Podle X06 jde o ženu, ale v textech je jen „bankéř“ – má být „bankéřka“ (i slovesa a zájmena)", M, "X06",
