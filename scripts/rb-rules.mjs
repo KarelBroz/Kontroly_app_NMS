@@ -159,10 +159,7 @@ function languageRules() {
       undefined, not(texts(`${W0}(?!Raiffeisenbank${W1}|Raiffeisen\\s+[Ss]tavebn)[Rr](ai|ei|aj|ej|a)f{1,2}(ei|ai|aj|ej|e|a)[sz]{1,2}en\\p{L}*(\\s+[Bb]ank\\p{L}*)?`, "chybně psaný název banky", undefined, "u"))),
     rule("J05", "Název konta s velkým písmenem (Aktivní účet, Chytrý účet, Prémiový účet) – ověřit, jestli jde o název", M, "B220",
       undefined, not(texts(`${W0}(aktivn|chytr|prémiov)\\p{L}*\\s+(účet|účtu|účtem|kont\\p{L}*)`, "název konta malým písmenem", undefined, "u"))),
-    // J06 (rovné uvozovky) zrušeno 12/2026 — nekontrolujeme.
-    rule("J07", "Standardní věta v polích nespokojenosti má být „Nenastala situace, se kterou bych byl nespokojený.“ / „…byla nespokojená.“", M, "A80",
-      undefined, all(...["A80", "B230", "C70"].map((q) =>
-        not(matches(q, "nenastala situace(?!, se kterou bych byla? nespokojen(ý|á)\\.?\\s*$)", "jiné znění standardní věty"))))),
+    // J06 (rovné uvozovky) a J07 (přesné znění „Nenastala situace…“) zrušeno 12/2026 — nekontrolujeme.
   ];
 }
 
