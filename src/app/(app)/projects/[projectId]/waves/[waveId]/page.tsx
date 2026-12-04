@@ -126,6 +126,28 @@ function GrammarContext({ context, errorWord }: { context: string; errorWord: st
     parts.push(context.slice(cursor));
     return <>{parts}</>;
   }
+  // Mezera před interpunkcí ("slovo ,"): samotná mezera + čárka by v textu
+  // zanikla — červeně slovo a interpunkce, mezera podbarvená, všechna místa.
+  if (/^\s+[,.!?;:]$/u.test(errorWord)) {
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    for (const m of Array.from(context.matchAll(/(\S*)(\s+)([,.!?;:])/gu))) {
+      const at = m.index ?? 0;
+      if (at > cursor) parts.push(context.slice(cursor, at));
+      parts.push(
+        <span key={at} className="font-semibold text-red-600">
+          {m[1]}
+          <span className="whitespace-pre rounded-sm bg-red-200" title="mezera před interpunkcí">
+            {m[2]}
+          </span>
+          {m[3]}
+        </span>
+      );
+      cursor = at + m[0].length;
+    }
+    parts.push(context.slice(cursor));
+    return <>{parts}</>;
+  }
   if (!errorWord) return <>{context}</>;
   const index = context.indexOf(errorWord);
   if (index === -1) return <>{context}</>;
