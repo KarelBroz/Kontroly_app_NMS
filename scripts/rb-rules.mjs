@@ -45,8 +45,14 @@ const rule = (code, description, severity, questionCode, when, require) => ({
 // Hodnocení délky schůzky v X11 („Přišla Vám délka schůzky přiměřená? Proč?“).
 // „přiměřená“ se počítá jen bez „ne“ na začátku (nepřiměřená = dlouhá/krátká).
 const X11_TOO_LONG = "nepřiměřen|neprimeren|dlouh|zdlouhav|nekonečn|nekonecn|protahoval|natahoval";
-const X11_FINE = "(^|[^a-zá-ž])(přiměřen|primeren|akorát|akorat|adekvátn|adekvatn|v pořádku|v poradku|odpovídal|odpovidal)";
+const X11_FINE = "(^|[^a-zá-ž])(přiměřen|primeren|optimáln|optimaln|ideáln|idealn|akorát|akorat|adekvátn|adekvatn|v pořádku|v poradku|odpovídal|odpovidal)";
 const X11_TOO_SHORT = "krátk|kratk|rychle odbyt|odbyl|spěch|spech|uspěchan|uspechan";
+// Jakékoli jiné hodnocení délky (pro D04 stačí, že shopper délku nějak ohodnotil):
+// „optimální“, „ideální“, „tak akorát“, „vyhovovala“, „dostačující“, „rozumná“, „zbytečně“…
+const X11_RATED = "optimáln|optimaln|ideáln|idealn|vyhovuj|vyhovoval|dostač|dostac|dostateč|dostatec|stačil|stacil|"
+  + "rozumn|přijateln|prijateln|normáln|normaln|standardn|obvykl|vhodn|správn|spravn|příjemn|prijemn|dobr|skvěl|skvel|"
+  + "super|pohod|perfektn|výborn|vyborn|tak akorát|bez zdržován|bez zdrzovan|zbytečn|zbytecn|příliš|prilis|(^|[^a-zá-ž])moc|"
+  + "delš|delsi|kratš|kratsi|rychl|svižn|svizn|efektivn|plynul|(^|[^a-zá-ž])ok([^a-zá-ž]|$)";
 
 // ---------- společné pro servis a akvizici (dotazníky mají stejný základ) ----------
 // Minimální celkový čas na pobočce — platí pro všechny tři scénáře.
@@ -62,7 +68,7 @@ function branchRules({ scenarioCode, scenarioLabel, maxMinutes }) {
     rule("D03", "Bankéř se ujal až po víc než 10 min (A30 = o8), ale celkový čas (X03) je do 10 min", H, "A30",
       all(code("A30", "o8"), num("X03", 0, 10000)), num("X03", 11)),
     rule("D04", "X11 neříká, jestli byla délka schůzky přiměřená, ani proč", M, "X11",
-      undefined, all(filled("X11"), matches("X11", `${X11_TOO_LONG}|${X11_FINE}|${X11_TOO_SHORT}|(^|[^a-zá-ž])(ano|ne)([^a-zá-ž]|$)`, "hodnocení délky"))),
+      undefined, all(filled("X11"), matches("X11", `${X11_TOO_LONG}|${X11_FINE}|${X11_TOO_SHORT}|${X11_RATED}|(^|[^a-zá-ž])(ano|ne)([^a-zá-ž]|$)`, "hodnocení délky"))),
     rule("D05", "Shopperovi schůzka připadala dlouhá (X11), ale celkový čas (X03) je do 15 min – ověřit", M, "X11",
       all(matches("X11", X11_TOO_LONG), not(matches("X11", X11_FINE)), num("X03", 0, 10000)), num("X03", 16)),
     rule("D06", "Shopperovi schůzka připadala krátká/uspěchaná (X11), ale celkový čas (X03) je přes 60 min – ověřit", M, "X11",
