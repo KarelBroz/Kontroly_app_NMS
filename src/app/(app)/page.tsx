@@ -2,9 +2,8 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { FolderKanban, Upload, Plus, FolderCheck, ClipboardList, AlertCircle } from "lucide-react";
+import { FolderKanban, Upload, Plus, FolderCheck, ClipboardList, AlertCircle, ChevronRight } from "lucide-react";
 import { fixMojibakeFileName } from "@/lib/fixMojibakeFileName";
 import { StatTile } from "@/components/stats/StatTile";
 import { TopReviewersCard } from "@/components/stats/TopReviewersCard";
@@ -16,7 +15,7 @@ import {
   getWavesNeedingAttention,
 } from "@/lib/stats/getStats";
 import { currentYearMonth, monthLabel, monthRange } from "@/lib/stats/dateRange";
-import { getLastActiveWaveIdsByProject, projectQuickLink } from "@/lib/waves/lastActiveWave";
+import { waveLabel } from "@/lib/waves/waveLabel";
 
 export default async function HomePage() {
   const user = await requireUser();
@@ -27,12 +26,14 @@ export default async function HomePage() {
   const range = monthRange(year, month);
   const periodLabel = `${monthLabel(month)} ${year}`;
 
-  const [projects, recentBatches, monthlyActivity, openFindings, topReviewers, wavesNeedingAttention, lastActiveWaveIds] =
+  const [projects, recentBatches, monthlyActivity, openFindings, topReviewers, wavesNeedingAttention] =
     await Promise.all([
       prisma.project.findMany({
         orderBy: { updatedAt: "desc" },
         take: 8,
-        include: { waves: { select: { id: true } } },
+        include: {
+          waves: { orderBy: { createdAt: "desc" }, take: 2, select: { id: true, name: true, year: true } },
+        },
       }),
       prisma.importBatch.findMany({
         orderBy: { createdAt: "desc" },
@@ -43,7 +44,6 @@ export default async function HomePage() {
       getOpenFindingsByProject(),
       getTopReviewers(range),
       getWavesNeedingAttention(),
-      getLastActiveWaveIdsByProject(),
     ]);
 
   return (
@@ -120,29 +120,57 @@ export default async function HomePage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((project) => (
-              <Link key={project.id} href={projectQuickLink(project.id, lastActiveWaveIds)}>
-                <Card className="h-full cursor-pointer">
-                  {project.logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={project.logoUrl}
-                      alt=""
-                      className="mb-3 h-10 w-10 rounded-xl border border-slate-200 bg-white object-contain"
-                    />
-                  ) : (
-                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-brand-blue-50 text-brand-blue-600">
-                      <FolderKanban className="h-5 w-5" />
-                    </div>
-                  )}
-                  <h3 className="font-semibold text-slate-900">{project.name}</h3>
-                  <p className="mt-1 text-sm text-slate-500">{project.client}</p>
-                  <div className="mt-4">
-                    <Badge tone="blue">
-                      {project.waves.length} {project.waves.length === 1 ? "vlna" : "vln"}
-                    </Badge>
+              <Card key={project.id} className="flex h-full flex-col overflow-hidden p-0">
+                {/* Horní část: detail projektu (všechny vlny, nastavení, nová vlna) */}
+                <Link
+                  href={`/projects/${project.id}`}
+                  title={`Všechny vlny projektu ${project.name}`}
+                  className="group flex flex-1 items-start justify-between gap-3 p-6 hover:bg-slate-50"
+                >
+                  <div className="min-w-0">
+                    {project.logoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={project.logoUrl}
+                        alt=""
+                        className="mb-3 h-10 w-10 rounded-xl border border-slate-200 bg-white object-contain"
+                      />
+                    ) : (
+                      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-brand-blue-50 text-brand-blue-600">
+                        <FolderKanban className="h-5 w-5" />
+                      </div>
+                    )}
+                    <h3 className="font-semibold text-slate-900">{project.name}</h3>
+                    <p className="mt-1 text-sm text-slate-500">{project.client}</p>
                   </div>
-                </Card>
-              </Link>
+                  <ChevronRight className="mt-2 h-5 w-5 shrink-0 text-slate-300 transition-colors group-hover:text-brand-blue-600" />
+                </Link>
+
+                {/* Spodní část: dvě nejnověji založené vlny (vlevo nejnovější) — rovnou na opravy */}
+                <div className="flex divide-x divide-slate-200 border-t border-slate-200">
+                  {project.waves.length === 0 ? (
+                    <Link
+                      href={`/projects/${project.id}`}
+                      className="group flex flex-1 items-center justify-between gap-2 px-6 py-3 text-sm text-slate-500 hover:bg-slate-50"
+                    >
+                      Zatím žádná vlna — založit
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-brand-blue-600" />
+                    </Link>
+                  ) : (
+                    project.waves.map((wave) => (
+                      <Link
+                        key={wave.id}
+                        href={`/projects/${project.id}/waves/${wave.id}`}
+                        title={`Opravy ve vlně ${waveLabel(wave)}`}
+                        className="group flex min-w-0 flex-1 basis-0 items-center justify-between gap-2 px-6 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-brand-blue-600"
+                      >
+                        <span className="truncate">{waveLabel(wave)}</span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-brand-blue-600" />
+                      </Link>
+                    ))
+                  )}
+                </div>
+              </Card>
             ))}
           </div>
         )}
