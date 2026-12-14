@@ -4,9 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
-import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
-import { Layers, AlertTriangle, Settings } from "lucide-react";
+import { Layers, AlertTriangle, Settings, FileText, Plus } from "lucide-react";
+import { NewWaveDialog } from "@/components/waves/NewWaveDialog";
 import { createWave, createScenarioTemplate } from "./actions";
 import { isProjectCodeStale, suggestedProjectCode } from "@/lib/projectCode";
 import { requireUser } from "@/lib/auth/session";
@@ -46,7 +46,7 @@ export default async function ProjectDetailPage({
   const project = await prisma.project.findUnique({
     where: { id: params.projectId },
     include: {
-      scenarioTemplates: { orderBy: { name: "asc" } },
+      scenarioTemplates: { orderBy: { name: "asc" }, include: { _count: { select: { scenarios: true } } } },
       waves: {
         orderBy: { createdAt: "desc" },
         include: {
@@ -91,7 +91,7 @@ export default async function ProjectDetailPage({
         </div>
         <Link
           href={`/projects/${project.id}/settings`}
-          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
+          className="flex items-center gap-2 rounded-xl bg-brand-blue-500 px-3.5 py-2.5 text-sm font-medium text-white shadow-soft transition-colors hover:bg-brand-blue-600"
         >
           <Settings className="h-4 w-4" />
           Upravit projekt
@@ -120,112 +120,98 @@ export default async function ProjectDetailPage({
 
       <section>
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">Vlny</h2>
-        {project.waves.length === 0 ? (
-          <Card className="text-center text-sm text-slate-500">Zatím žádné vlny.</Card>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {project.waves.map((wave) => {
-              const period = formatWavePeriod(wave);
-              return (
-                <Card key={wave.id} className="relative h-full">
-                  <div className="mb-3 flex items-center justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-green-50 text-brand-green-600">
-                      <Layers className="h-5 w-5" />
-                    </div>
-                    {/* z-10, aby zůstalo klikatelné nad "roztaženým" odkazem karty níže */}
-                    <Link
-                      href={`/projects/${project.id}/waves/${wave.id}/settings`}
-                      className="relative z-10 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-                      title="Upravit vlnu"
-                    >
-                      <Settings className="h-4 w-4" />
-                      Upravit vlnu
-                    </Link>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <NewWaveDialog action={createWave.bind(null, project.id)} />
+          {project.waves.map((wave) => {
+            const period = formatWavePeriod(wave);
+            return (
+              <Card key={wave.id} className="relative h-full">
+                <div className="mb-3 flex items-center justify-between">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-green-50 text-brand-green-600">
+                    <Layers className="h-5 w-5" />
                   </div>
-                  <h3 className="font-semibold text-slate-900">{wave.name}</h3>
-                  {period && <p className="mt-1 text-sm text-slate-500">{period}</p>}
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {wave.scenarios.length === 0 ? (
-                      <Badge tone="amber">Chybí scénář</Badge>
-                    ) : (
-                      <Badge tone="neutral">
-                        {wave.scenarios.length} {wave.scenarios.length === 1 ? "scénář" : "scénáře"}
-                      </Badge>
-                    )}
-                    <Badge tone="neutral">{wave.visits.length} návštěv</Badge>
-                    <Badge tone="neutral">{wave.importBatches.length} importů</Badge>
-                  </div>
-                  {/* "roztažený" odkaz — celá dlaždice vede do vlny, kromě prvků s vlastním z-index */}
+                  {/* z-10, aby zůstalo klikatelné nad "roztaženým" odkazem karty níže */}
                   <Link
-                    href={`/projects/${project.id}/waves/${wave.id}`}
-                    className="absolute inset-0"
-                    aria-label={`Otevřít vlnu ${wave.name}`}
-                  />
-                </Card>
-              );
-            })}
-          </div>
-        )}
+                    href={`/projects/${project.id}/waves/${wave.id}/settings`}
+                    className="relative z-10 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    title="Upravit vlnu"
+                  >
+                    <Settings className="h-4 w-4" />
+                    Upravit vlnu
+                  </Link>
+                </div>
+                <h3 className="font-semibold text-slate-900">{wave.name}</h3>
+                {period && <p className="mt-1 text-sm text-slate-500">{period}</p>}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {wave.scenarios.length === 0 ? (
+                    <Badge tone="amber">Chybí scénář</Badge>
+                  ) : (
+                    <Badge tone="neutral">
+                      {wave.scenarios.length} {wave.scenarios.length === 1 ? "scénář" : "scénáře"}
+                    </Badge>
+                  )}
+                  <Badge tone="neutral">{wave.visits.length} návštěv</Badge>
+                  <Badge tone="neutral">{wave.importBatches.length} importů</Badge>
+                </div>
+                {/* "roztažený" odkaz — celá dlaždice vede do vlny, kromě prvků s vlastním z-index */}
+                <Link
+                  href={`/projects/${project.id}/waves/${wave.id}`}
+                  className="absolute inset-0"
+                  aria-label={`Otevřít vlnu ${wave.name}`}
+                />
+              </Card>
+            );
+          })}
+        </div>
       </section>
 
-      <div className="border-t border-slate-200 pt-8">
-        <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">Administrace projektu</h2>
-        <div className="space-y-6">
-          <Card>
-            <h3 className="mb-4 text-sm font-semibold text-slate-900">Nová vlna</h3>
-            <form action={createWave.bind(null, project.id)} className="space-y-4">
-              <div className="flex flex-wrap items-end gap-4">
-                <div className="min-w-[200px] flex-1">
-                  <Label htmlFor="name">Název vlny</Label>
-                  <Input id="name" name="name" placeholder="např. Q1 2026" required />
-                </div>
-                <div className="w-28">
-                  <Label htmlFor="year">Rok (nepovinné)</Label>
-                  <Input id="year" name="year" type="number" placeholder="2026" min={2000} max={2100} />
-                </div>
-              </div>
-              <div>
-                <Label>Měsíce (nepovinné, jde vybrat víc — terén napříč měsíci)</Label>
-                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
-                  {MONTHS.map((label, index) => (
-                    <label key={label} className="flex items-center gap-1.5 text-sm text-slate-600">
-                      <input type="checkbox" name="months" value={index + 1} className="rounded border-slate-300" />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <Button type="submit">Založit vlnu</Button>
-            </form>
-          </Card>
-
-          <Card>
-            <h3 className="mb-1 text-sm font-semibold text-slate-900">Šablony scénářů</h3>
-            <p className="mb-4 text-sm text-slate-500">
-              Např. "Cestovní pojištění 2026", "Povinné ručení 2026" — z těchto šablon se pak ve vlně vybírají
-              konkrétní scénáře.
-            </p>
-            {project.scenarioTemplates.length > 0 && (
-              <div className="mb-4 flex flex-wrap gap-2">
-                {project.scenarioTemplates.map((template) => (
-                  <Badge key={template.id} tone="neutral">
-                    {template.name}
-                  </Badge>
-                ))}
-              </div>
-            )}
-            <form action={createScenarioTemplate.bind(null, project.id)} className="flex flex-wrap items-end gap-4">
-              <div className="min-w-[240px] flex-1">
-                <Label htmlFor="templateName">Nová šablona scénáře</Label>
-                <Input id="templateName" name="templateName" placeholder="např. Cestovní pojištění 2026" required />
-              </div>
-              <Button type="submit" variant="secondary">
-                Přidat šablonu
-              </Button>
-            </form>
-          </Card>
+      <section>
+        <div className="mb-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Šablony scénářů</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Typy návštěv v projektu (např. Akvizice, Servis). Ve vlně z nich vybíráš scénáře a každý má vlastní
+            kontroly.
+          </p>
         </div>
-      </div>
+        <Card className="divide-y divide-slate-100 p-0">
+          {project.scenarioTemplates.length === 0 ? (
+            <p className="px-6 py-4 text-sm text-slate-500">Zatím žádná šablona.</p>
+          ) : (
+            project.scenarioTemplates.map((template) => {
+              const used = template._count.scenarios;
+              return (
+                <div key={template.id} className="flex items-center gap-3 px-6 py-3.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-blue-50 text-brand-blue-600">
+                    <FileText className="h-4 w-4" />
+                  </div>
+                  <p className="flex-1 truncate text-sm font-medium text-slate-900">{template.name}</p>
+                  <Badge tone={used > 0 ? "neutral" : "amber"}>
+                    {used > 0 ? `Ve vlnách: ${used}` : "Zatím v žádné vlně"}
+                  </Badge>
+                </div>
+              );
+            })
+          )}
+          <form
+            action={createScenarioTemplate.bind(null, project.id)}
+            className="flex flex-wrap items-center gap-3 bg-slate-50/60 px-6 py-3.5"
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-400">
+              <Plus className="h-4 w-4" />
+            </div>
+            <Input
+              name="templateName"
+              placeholder="Název nové šablony, např. Konkurence Servis"
+              aria-label="Název nové šablony scénáře"
+              required
+              className="min-w-[220px] flex-1 bg-white"
+            />
+            <Button type="submit" variant="secondary">
+              Přidat šablonu
+            </Button>
+          </form>
+        </Card>
+      </section>
     </div>
   );
 }
