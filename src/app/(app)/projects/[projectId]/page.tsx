@@ -5,9 +5,10 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Layers, AlertTriangle, Settings, FileText, Plus } from "lucide-react";
+import { Layers, AlertTriangle, Settings, FileText, Plus, Trash2 } from "lucide-react";
+import { ConfirmSubmitButton } from "@/components/ui/ConfirmSubmitButton";
 import { NewWaveDialog } from "@/components/waves/NewWaveDialog";
-import { createWave, createScenarioTemplate } from "./actions";
+import { createWave, createScenarioTemplate, deleteWave } from "./actions";
 import { isProjectCodeStale, suggestedProjectCode } from "@/lib/projectCode";
 import { requireUser } from "@/lib/auth/session";
 import { formatWavePeriod } from "@/lib/waves/months";
@@ -109,14 +110,31 @@ export default async function ProjectDetailPage({
                     <Layers className="h-5 w-5" />
                   </div>
                   {/* z-10, aby zůstalo klikatelné nad "roztaženým" odkazem karty níže */}
-                  <Link
-                    href={`/projects/${project.id}/waves/${wave.id}/settings`}
-                    className="relative z-10 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-                    title="Upravit vlnu"
-                  >
-                    <Settings className="h-4 w-4" />
-                    Upravit vlnu
-                  </Link>
+                  <div className="relative z-10 flex items-center gap-1">
+                    <Link
+                      href={`/projects/${project.id}/waves/${wave.id}/settings`}
+                      className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      title="Upravit vlnu"
+                    >
+                      <Settings className="h-4 w-4" />
+                      Upravit vlnu
+                    </Link>
+                    <form action={deleteWave.bind(null, project.id, wave.id)}>
+                      <ConfirmSubmitButton
+                        type="submit"
+                        confirmMessage={
+                          wave.visits.length > 0 || wave.importBatches.length > 0
+                            ? `Opravdu smazat vlnu "${wave.name}"? Smaže se i ${wave.visits.length} návštěv, ${wave.importBatches.length} importů, všechny nálezy, scénáře a jejich pravidla. Nejde to vrátit.`
+                            : `Opravdu smazat vlnu "${wave.name}" i s jejími scénáři a pravidly? Nejde to vrátit.`
+                        }
+                        className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        title="Smazat vlnu"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Smazat vlnu
+                      </ConfirmSubmitButton>
+                    </form>
+                  </div>
                 </div>
                 <h3 className="font-semibold text-slate-900">{wave.name}</h3>
                 {period && <p className="mt-1 text-sm text-slate-500">{period}</p>}

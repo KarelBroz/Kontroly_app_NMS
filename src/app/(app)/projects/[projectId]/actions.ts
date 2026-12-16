@@ -35,6 +35,30 @@ export async function createWave(projectId: string, formData: FormData) {
   redirect(`/projects/${projectId}/waves/${wave.id}/settings?saved=1`);
 }
 
+/**
+ * Smaže vlnu i se vším, co pod ní je (scénáře a jejich pravidla, importy,
+ * návštěvy a nálezy). Návštěvy a importy se mažou napřed výslovně — na
+ * scénář odkazují bez kaskády, takže samotné smazání vlny by na nich
+ * mohlo spadnout. Potvrzení dělá tlačítko na kartě vlny (window.confirm).
+ */
+export async function deleteWave(projectId: string, waveId: string, _formData: FormData) {
+  await requireUser();
+  const wave = await prisma.wave.findUnique({ where: { id: waveId }, select: { projectId: true, name: true } });
+  if (!wave || wave.projectId !== projectId) {
+    redirect(`/projects/${projectId}?error=${encodeURIComponent("Vlna nenalezena.")}`);
+  }
+
+  await prisma.$transaction([
+    prisma.visit.deleteMany({ where: { waveId } }),
+    prisma.importBatch.deleteMany({ where: { waveId } }),
+    prisma.wave.delete({ where: { id: waveId } }),
+  ]);
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/");
+  redirect(`/projects/${projectId}?saved=${encodeURIComponent(`Vlna „${wave.name}“ smazána`)}`);
+}
+
 export async function updateProject(projectId: string, formData: FormData) {
   await requireUser();
   const settingsPath = `/projects/${projectId}/settings`;
