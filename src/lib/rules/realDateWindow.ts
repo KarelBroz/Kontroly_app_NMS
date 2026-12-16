@@ -1,4 +1,5 @@
 import type { ScenarioData, WeeklyWindow } from "./types";
+import { parseDateTime } from "./conditionCheck";
 
 const DAY_NAMES_CZ = ["", "Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota", "Neděle"];
 
@@ -90,6 +91,11 @@ function parseFlexibleDate(raw: unknown): Date | null {
     }
   }
 
+  // České "12.11.2026 14:30" (a ISO) jako nástěnný čas v UTC složkách —
+  // new Date() by české datum četl americky (měsíc napřed) nebo vůbec.
+  const czOrIso = parseDateTime(str);
+  if (czOrIso !== null) return new Date(czOrIso);
+
   const parsed = new Date(str);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
@@ -148,11 +154,11 @@ export function buildRealDateMessage(issue: RealDateIssue, scenario: ScenarioDat
     return `Sloupec "${REAL_DATE_COLUMN}" ("${issue.raw}") nejde přečíst jako datum.`;
   }
   if (issue.reason === "outside_weekly_window") {
-    return `Datum návštěvy (${new Date(issue.parsed).toLocaleString("cs-CZ")}) nespadá do žádného z povolených termínů: ${formatWeeklyWindows(issue.windows)}.`;
+    return `Datum návštěvy (${new Date(issue.parsed).toLocaleString("cs-CZ", { timeZone: "UTC" })}) nespadá do žádného z povolených termínů: ${formatWeeklyWindows(issue.windows)}.`;
   }
   const startDate = windowStartDate(scenario?.windowStart);
   const endDate = windowEndDate(scenario?.windowEnd);
   const from = startDate ? ` od ${formatDay(startDate)}` : "";
   const to = endDate ? ` do ${formatDay(endDate)}` : "";
-  return `Datum návštěvy (${new Date(issue.parsed).toLocaleString("cs-CZ")}) je mimo okno terénu${from}${to}.`;
+  return `Datum návštěvy (${new Date(issue.parsed).toLocaleString("cs-CZ", { timeZone: "UTC" })}) je mimo okno terénu${from}${to}.`;
 }

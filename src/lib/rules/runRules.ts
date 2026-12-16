@@ -63,7 +63,15 @@ export function computeFindingsForVisit(visit: VisitForRules): FindingDraft[] {
   for (const rule of visit.scenario.rules) {
     const checker = CHECKERS[rule.type];
     const config = (rule.config as Record<string, unknown>) ?? {};
-    const results = checker({ visitData, ruleConfig: config });
+    // Jedno chybně nastavené pravidlo (neplatný regex, rozbitá podmínka…)
+    // nesmí shodit kontrolu celé vlny ani import — přeskočí se a zaloguje.
+    let results: ReturnType<RuleChecker>;
+    try {
+      results = checker({ visitData, ruleConfig: config });
+    } catch (error) {
+      console.error(`Pravidlo "${rule.name}" (${rule.id}) selhalo, přeskakuji ho:`, error);
+      continue;
+    }
 
     for (const result of results) {
       drafts.push({
@@ -241,7 +249,9 @@ export async function rerunRulesForWave(waveId: string) {
     include: { scenario: { include: { rules: { where: { isActive: true } } } } },
   });
   const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit));
-  await replaceFindings({ waveId, where: { visit: { waveId } } }, drafts);
+  // Jen nálezy návštěv, které se teď opravdu přepočítaly — návštěvy, které
+  // mezitím přidal souběžný import, si své čerstvé nálezy ponechají.
+  await replaceFindings({ waveId, where: { visitId: { in: visits.map((v) => v.id) } } }, drafts);
 }
 
 /** Ručně spustí kontrolu znovu jen nad návštěvami jednoho scénáře. */
@@ -253,5 +263,5 @@ export async function rerunRulesForScenario(scenarioId: string) {
     include: { scenario: { include: { rules: { where: { isActive: true } } } } },
   });
   const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit));
-  await replaceFindings({ waveId: scenario.waveId, where: { visit: { scenarioId } } }, drafts);
+  await replaceFindings({ waveId: scenario.waveId, where: { visitId: { in: visits.map((v) => v.id) } } }, drafts);
 }

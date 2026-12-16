@@ -40,3 +40,23 @@ export function buildVisitWhere(waveId: string, params: VisitFilterParams): Pris
 
   return where;
 }
+
+/**
+ * Patří nález pod filtr "Typ chyby"? Návštěvu vybere už buildVisitWhere,
+ * tady jde o to, aby export vypsal jen nálezy toho typu, ne všechny nálezy
+ * vybraných návštěv.
+ */
+export function findingMatchesType(
+  finding: { rule: { type: RuleType } | null; systemCheck: SystemCheckType | null },
+  findingTypeParam: string | undefined
+): boolean {
+  const findingType = findingTypeParam && findingTypeParam !== "all" ? findingTypeParam : "";
+  if (!findingType) return true;
+  if (findingType.startsWith(SYS_PREFIX)) {
+    const systemCheck = findingType.slice(SYS_PREFIX.length);
+    if (!(Object.values(SystemCheckType) as string[]).includes(systemCheck)) return true;
+    return finding.systemCheck === systemCheck;
+  }
+  if (!(Object.values(RuleType) as string[]).includes(findingType)) return true;
+  return finding.rule?.type === findingType;
+}

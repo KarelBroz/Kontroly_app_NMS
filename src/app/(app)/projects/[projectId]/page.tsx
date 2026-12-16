@@ -12,6 +12,7 @@ import { createWave, createScenarioTemplate, deleteWave } from "./actions";
 import { isProjectCodeStale, suggestedProjectCode } from "@/lib/projectCode";
 import { requireUser } from "@/lib/auth/session";
 import { formatWavePeriod } from "@/lib/waves/months";
+import { count } from "@/lib/plural";
 
 export default async function ProjectDetailPage({
   params,
@@ -28,11 +29,8 @@ export default async function ProjectDetailPage({
       scenarioTemplates: { orderBy: { name: "asc" }, include: { _count: { select: { scenarios: true } } } },
       waves: {
         orderBy: { createdAt: "desc" },
-        include: {
-          visits: { select: { id: true } },
-          importBatches: { select: { id: true } },
-          scenarios: { select: { id: true } },
-        },
+        // jen počty — dřív se kvůli číslu na dlaždici načítala ID všech návštěv
+        include: { _count: { select: { visits: true, importBatches: true, scenarios: true } } },
       },
     },
   });
@@ -104,7 +102,7 @@ export default async function ProjectDetailPage({
           {project.waves.map((wave) => {
             const period = formatWavePeriod(wave);
             return (
-              <Card key={wave.id} className="relative h-full">
+              <Card key={wave.id} className="relative flex h-full flex-col">
                 <div className="mb-3 flex items-center justify-between">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-green-50 text-brand-green-600">
                     <Layers className="h-5 w-5" />
@@ -123,8 +121,8 @@ export default async function ProjectDetailPage({
                       <ConfirmSubmitButton
                         type="submit"
                         confirmMessage={
-                          wave.visits.length > 0 || wave.importBatches.length > 0
-                            ? `Opravdu smazat vlnu "${wave.name}"? Smaže se i ${wave.visits.length} návštěv, ${wave.importBatches.length} importů, všechny nálezy, scénáře a jejich pravidla. Nejde to vrátit.`
+                          wave._count.visits > 0 || wave._count.importBatches > 0
+                            ? `Opravdu smazat vlnu "${wave.name}"? Spolu s ní zmizí ${count(wave._count.visits, "návštěva", "návštěvy", "návštěv")}, ${count(wave._count.importBatches, "import", "importy", "importů")}, všechny nálezy, scénáře a jejich pravidla. Nejde to vrátit.`
                             : `Opravdu smazat vlnu "${wave.name}" i s jejími scénáři a pravidly? Nejde to vrátit.`
                         }
                         className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-400 hover:bg-red-50 hover:text-red-600"
@@ -136,18 +134,19 @@ export default async function ProjectDetailPage({
                     </form>
                   </div>
                 </div>
-                <h3 className="font-semibold text-slate-900">{wave.name}</h3>
-                {period && <p className="mt-1 text-sm text-slate-500">{period}</p>}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {wave.scenarios.length === 0 ? (
+                <h3 className="truncate font-semibold text-slate-900" title={wave.name}>
+                  {wave.name}
+                </h3>
+                {/* řádek s obdobím je vždy, i prázdný — ať jsou karty vln v mřížce souměrné */}
+                <p className="mt-1 h-5 truncate text-sm text-slate-500">{period ?? "\u00a0"}</p>
+                <div className="mt-auto flex flex-wrap gap-2 pt-4">
+                  {wave._count.scenarios === 0 ? (
                     <Badge tone="amber">Chybí scénář</Badge>
                   ) : (
-                    <Badge tone="neutral">
-                      {wave.scenarios.length} {wave.scenarios.length === 1 ? "scénář" : "scénáře"}
-                    </Badge>
+                    <Badge tone="neutral">{count(wave._count.scenarios, "scénář", "scénáře", "scénářů")}</Badge>
                   )}
-                  <Badge tone="neutral">{wave.visits.length} návštěv</Badge>
-                  <Badge tone="neutral">{wave.importBatches.length} importů</Badge>
+                  <Badge tone="neutral">{count(wave._count.visits, "návštěva", "návštěvy", "návštěv")}</Badge>
+                  <Badge tone="neutral">{count(wave._count.importBatches, "import", "importy", "importů")}</Badge>
                 </div>
                 {/* "roztažený" odkaz — celá dlaždice vede do vlny, kromě prvků s vlastním z-index */}
                 <Link

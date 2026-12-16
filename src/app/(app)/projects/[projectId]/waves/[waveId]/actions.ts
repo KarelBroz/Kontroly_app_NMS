@@ -10,6 +10,7 @@ import { PersonalDataInFileError } from "@/lib/anonymize/anonymize";
 import { rerunRulesForWave, rerunRulesForScenario } from "@/lib/rules/runRules";
 import { RULE_TYPE_LABELS } from "@/lib/rules/labels";
 import { fixMojibakeFileName } from "@/lib/fixMojibakeFileName";
+import { plural } from "@/lib/plural";
 
 function wavePath(projectId: string, waveId: string) {
   return `/projects/${projectId}/waves/${waveId}`;
@@ -17,6 +18,28 @@ function wavePath(projectId: string, waveId: string) {
 
 function settingsPath(projectId: string, waveId: string) {
   return `/projects/${projectId}/waves/${waveId}/settings`;
+}
+
+function errorRedirect(path: string, message: string): never {
+  redirect(`${path}?error=${encodeURIComponent(message)}`);
+}
+
+/**
+ * ID z URL/formuláře (.bind na klientovi) jde podvrhnout nebo může být
+ * z neaktuální záložky — každá akce si proto ověří, že vlna patří
+ * projektu a scénář/pravidlo vlně, než na ně sáhne.
+ */
+async function requireWaveInProject(projectId: string, waveId: string) {
+  const wave = await prisma.wave.findFirst({ where: { id: waveId, projectId }, select: { id: true } });
+  if (!wave) errorRedirect(`/projects/${projectId}`, "Vlna nenalezena — možná ji mezitím někdo smazal.");
+}
+
+async function requireScenarioInWave(projectId: string, waveId: string, scenarioId: string) {
+  const scenario = await prisma.scenario.findFirst({
+    where: { id: scenarioId, waveId, wave: { projectId } },
+    select: { id: true },
+  });
+  if (!scenario) errorRedirect(settingsPath(projectId, waveId), "Scénář nenalezen — obnov prosím stránku.");
 }
 
 // ---------- Hlavní stránka vlny: import dat a nálezy ----------
@@ -47,7 +70,10 @@ export async function importWaveFile(projectId: string, waveId: string, formData
   }
 
   // Scénář musí patřit téhle vlně (zastaralý formulář v jiné záložce apod.).
-  const scenario = await prisma.scenario.findFirst({ where: { id: scenarioId, waveId }, select: { id: true } });
+  const scenario = await prisma.scenario.findFirst({
+    where: { id: scenarioId, waveId, wave: { projectId } },
+    select: { id: true },
+  });
   if (!scenario) {
     redirect(
       `${wavePath(projectId, waveId)}?error=${encodeURIComponent("Vybraný scénář v téhle vlně neexistuje, obnov stránku.")}`
@@ -98,14 +124,20 @@ export async function importWaveFile(projectId: string, waveId: string, formData
  */
 export async function deleteImportBatch(projectId: string, waveId: string, batchId: string, _formData: FormData) {
   await requireUser();
-  await prisma.visit.deleteMany({ where: { lastImportBatchId: batchId } });
-  await prisma.importBatch.delete({ where: { id: batchId } });
+  await requireWaveInProject(projectId, waveId);
+  // deleteMany (ne delete) — dvojklik nebo už smazaný import nesmí skončit chybovou stránkou;
+  // obojí v jedné transakci, ať nezůstanou smazané návštěvy u nesmazaného importu.
+  await prisma.$transaction([
+    prisma.visit.deleteMany({ where: { lastImportBatchId: batchId, waveId } }),
+    prisma.importBatch.deleteMany({ where: { id: batchId, waveId } }),
+  ]);
   revalidatePath(wavePath(projectId, waveId));
   redirect(`${wavePath(projectId, waveId)}?saved=${encodeURIComponent("Import smazán")}`);
 }
 
 export async function rerunWave(projectId: string, waveId: string) {
   await requireUser();
+  await requireWaveInProject(projectId, waveId);
   await rerunRulesForWave(waveId);
   revalidatePath(wavePath(projectId, waveId));
   redirect(`${wavePath(projectId, waveId)}?saved=${encodeURIComponent("Zkontrolováno")}`);
@@ -128,16 +160,22 @@ export async function updateFindingStatus(
   waveId: string,
   findingId: string,
   status: FindingStatus
-) {
+): Promise<{ ok: boolean }> {
   const user = await requireUser();
-  await prisma.finding.update({
-    where: { id: findingId },
+  if (!Object.values(FindingStatus).includes(status)) return { ok: false };
+  // updateMany s podmínkou na vlnu: nález z jiné vlny nejde přepnout a nález,
+  // který mezitím zmizel (nový import / "Zkontrolovat znovu" nálezy přepočítá
+  // a mění jejich ID), vrátí ok: false místo pádu — FindingRow pak řekne,
+  // ať uživatel obnoví stránku.
+  const result = await prisma.finding.updateMany({
+    where: { id: findingId, visit: { waveId, wave: { projectId } } },
     data: {
       status,
       resolvedAt: status === FindingStatus.OPEN ? null : new Date(),
       reviewedById: user.id,
     },
   });
+  return { ok: result.count > 0 };
 }
 
 // ---------- Nastavení vlny: základní údaje ----------
@@ -160,6 +198,7 @@ export async function updateWaveInfo(projectId: string, waveId: string, formData
   if (year !== null && (!Number.isInteger(year) || year < 2000 || year > 2100)) {
     redirect(`${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Rok vlny není platný.")}`);
   }
+  await requireWaveInProject(projectId, waveId);
 
   await prisma.wave.update({ where: { id: waveId }, data: { name, year, months } });
 
@@ -187,6 +226,16 @@ async function copyRulesToScenario(sourceScenarioId: string, targetScenarioId: s
   });
 }
 
+/** Scénář, ze kterého se kopírují pravidla, musí být ze stejného projektu. */
+async function requireCopySourceInProject(projectId: string, waveId: string, copyFromScenarioId: string) {
+  if (!copyFromScenarioId) return;
+  const source = await prisma.scenario.findFirst({
+    where: { id: copyFromScenarioId, wave: { projectId } },
+    select: { id: true },
+  });
+  if (!source) errorRedirect(settingsPath(projectId, waveId), "Scénář ke zkopírování pravidel nenalezen, obnov stránku.");
+}
+
 export async function addScenario(projectId: string, waveId: string, formData: FormData) {
   await requireUser();
   const scenarioTemplateId = String(formData.get("scenarioTemplateId") || "").trim();
@@ -195,6 +244,13 @@ export async function addScenario(projectId: string, waveId: string, formData: F
   if (!scenarioTemplateId) {
     redirect(`${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Vyber šablonu scénáře.")}`);
   }
+  await requireWaveInProject(projectId, waveId);
+  const template = await prisma.scenarioTemplate.findFirst({
+    where: { id: scenarioTemplateId, projectId },
+    select: { id: true },
+  });
+  if (!template) errorRedirect(settingsPath(projectId, waveId), "Šablona v tomhle projektu neexistuje, obnov stránku.");
+  await requireCopySourceInProject(projectId, waveId, copyFromScenarioId);
 
   let scenario;
   try {
@@ -227,6 +283,8 @@ export async function createTemplateAndAddScenario(projectId: string, waveId: st
       `${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Vyplňte název nové šablony scénáře.")}`
     );
   }
+  await requireWaveInProject(projectId, waveId);
+  await requireCopySourceInProject(projectId, waveId, copyFromScenarioId);
 
   let template;
   try {
@@ -267,9 +325,14 @@ export async function updateScenarioSettings(
   formData: FormData
 ) {
   await requireUser();
+  await requireScenarioInWave(projectId, waveId, scenarioId);
+  const settings = settingsPath(projectId, waveId);
   // Jen den ("YYYY-MM-DD") — čas se nezadává, den se bere jako celých 24 hodin.
   const windowStart = String(formData.get("windowStart") || "").trim().slice(0, 10);
   const windowEnd = String(formData.get("windowEnd") || "").trim().slice(0, 10);
+  if (windowStart && windowEnd && windowStart > windowEnd) {
+    errorRedirect(settings, "Start terénu je až po jeho konci — oprav prosím data.");
+  }
 
   // Opakující se týdenní rozvrh (mimo špička / špička apod.) — den 1-7
   // (po-ne), zaškrtnutý přes weeklyDay_<den>, s hodinovým rozmezím
@@ -277,13 +340,30 @@ export async function updateScenarioSettings(
   // se do rozvrhu vůbec nedostanou — návštěva v ten den tak vždy spadne
   // mimo okno, viz checkRealDateWindow.
   const weeklyWindows: { day: number; startHour: number; endHour: number }[] = [];
+  const DAY_NAMES = ["", "pondělí", "úterý", "středu", "čtvrtek", "pátek", "sobotu", "neděli"];
   for (let day = 1; day <= 7; day++) {
     if (!formData.has(`weeklyDay_${day}`)) continue;
-    const startHour = Number(formData.get(`weeklyStart_${day}`));
-    const endHour = Number(formData.get(`weeklyEnd_${day}`));
-    if (Number.isFinite(startHour) && Number.isFinite(endHour) && endHour > startHour) {
-      weeklyWindows.push({ day, startHour, endHour });
+    const startRaw = String(formData.get(`weeklyStart_${day}`) ?? "").trim().replace(",", ".");
+    const endRaw = String(formData.get(`weeklyEnd_${day}`) ?? "").trim().replace(",", ".");
+    const startHour = Number(startRaw);
+    const endHour = Number(endRaw);
+    // Zaškrtnutý den bez hodin dřív potichu zmizel (Number("") = 0) a všechny
+    // návštěvy z toho dne pak vyšly jako mimo okno — teď se to ohlásí.
+    if (
+      !startRaw ||
+      !endRaw ||
+      !Number.isFinite(startHour) ||
+      !Number.isFinite(endHour) ||
+      startHour < 0 ||
+      endHour > 24 ||
+      endHour <= startHour
+    ) {
+      errorRedirect(
+        settings,
+        `Týdenní rozvrh: u zaškrtnutého dne (${DAY_NAMES[day]}) vyplň hodiny od–do v rozmezí 0–24, „do“ musí být víc než „od“.`
+      );
     }
+    weeklyWindows.push({ day, startHour, endHour });
   }
 
   const skipIfNoRealDate = formData.has("skipIfNoRealDate");
@@ -301,15 +381,19 @@ export async function updateScenarioSettings(
     },
   });
 
-  const rules = await prisma.rule.findMany({ where: { scenarioId }, select: { id: true } });
-  await Promise.all(
-    rules.map((rule) =>
-      prisma.rule.update({
-        where: { id: rule.id },
-        data: { isActive: formData.has(`active_${rule.id}`) },
-      })
-    )
-  );
+  // Jen pravidla, která formulář opravdu zobrazil (skrytá pole ruleIds) —
+  // pravidlo přidané mezitím v jiné záložce nebo skriptem se jinak tiše vypnulo.
+  const shownRuleIds = formData.getAll("ruleIds").map(String);
+  if (shownRuleIds.length > 0) {
+    const activeIds = shownRuleIds.filter((id) => formData.has(`active_${id}`));
+    await prisma.$transaction([
+      prisma.rule.updateMany({ where: { scenarioId, id: { in: activeIds } }, data: { isActive: true } }),
+      prisma.rule.updateMany({
+        where: { scenarioId, id: { in: shownRuleIds.filter((id) => !activeIds.includes(id)) } },
+        data: { isActive: false },
+      }),
+    ]);
+  }
 
   // okno terénu i (de)aktivace pravidel ovlivňuje kontrolu už naimportovaných návštěv
   await rerunRulesForScenario(scenarioId);
@@ -321,6 +405,7 @@ export async function updateScenarioSettings(
 
 export async function removeScenario(projectId: string, waveId: string, scenarioId: string) {
   await requireUser();
+  await requireScenarioInWave(projectId, waveId, scenarioId);
   const [visitCount, batchCount] = await Promise.all([
     prisma.visit.count({ where: { scenarioId } }),
     prisma.importBatch.count({ where: { scenarioId } }),
@@ -343,7 +428,7 @@ export async function removeScenario(projectId: string, waveId: string, scenario
     );
   }
 
-  await prisma.scenario.delete({ where: { id: scenarioId } });
+  await prisma.scenario.deleteMany({ where: { id: scenarioId, waveId } });
   revalidatePath(settingsPath(projectId, waveId));
   revalidatePath(`/projects/${projectId}`);
   redirect(`${settingsPath(projectId, waveId)}?saved=${encodeURIComponent("Scénář smazán")}`);
@@ -361,6 +446,15 @@ export async function removeScenario(projectId: string, waveId: string, scenario
  * Sdílené mezi createRule (jedno pravidlo přes formulář) a bulkCreateRules
  * (víc pravidel najednou přes vložený seznam řádků).
  */
+/**
+ * Typy, které jde zadat ručně (formulář / hromadné přidání). CONDITION se
+ * zakládá jen skriptem (potřebuje JSON s podmínkami) — ručně by vzniklo
+ * pravidlo bez podmínky, které by nikdy nic nenašlo.
+ */
+function isManualRuleType(typeRaw: string): boolean {
+  return Object.values(RuleType).includes(typeRaw as RuleType) && typeRaw !== RuleType.CONDITION;
+}
+
 function buildRuleConfig(
   type: RuleType,
   questionCode: string,
@@ -389,6 +483,9 @@ function buildRuleConfig(
     }
     config.min = Number(match[1].replace(",", "."));
     config.max = Number(match[2].replace(",", "."));
+    if ((config.min as number) > (config.max as number)) {
+      return { config, error: `U typu "Číselný rozsah" musí být min menší nebo rovno max (zadáno ${valueRaw}).` };
+    }
   }
 
   if (type === RuleType.CONDITIONAL_REQUIRED) {
@@ -449,10 +546,11 @@ export async function createRule(projectId: string, waveId: string, scenarioId: 
     redirect(`${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Vyplňte kód otázky a typ.")}`);
   }
 
-  if (!Object.values(RuleType).includes(typeRaw as RuleType)) {
+  if (!isManualRuleType(typeRaw)) {
     redirect(`${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Neplatný typ pravidla.")}`);
   }
   const type = typeRaw as RuleType;
+  await requireScenarioInWave(projectId, waveId, scenarioId);
 
   const { config, error } = buildRuleConfig(type, questionCode, allowedValueRaw);
   if (error) {
@@ -492,6 +590,7 @@ export async function createRule(projectId: string, waveId: string, scenarioId: 
  */
 export async function bulkCreateRules(projectId: string, waveId: string, scenarioId: string, formData: FormData) {
   await requireUser();
+  await requireScenarioInWave(projectId, waveId, scenarioId);
   const raw = String(formData.get("bulkRules") || "").trim();
   if (!raw) {
     redirect(`${settingsPath(projectId, waveId)}?error=${encodeURIComponent("Vlož alespoň jeden řádek pravidla.")}`);
@@ -516,7 +615,7 @@ export async function bulkCreateRules(projectId: string, waveId: string, scenari
         errors.push(`Řádek ${i + 1}: DELETE potřebuje typ i kód otázky (DELETE|TYP|KÓD).`);
         return;
       }
-      if (!Object.values(RuleType).includes(typeRaw as RuleType)) {
+      if (!isManualRuleType(typeRaw)) {
         errors.push(`Řádek ${i + 1}: neplatný typ "${typeRaw}".`);
         return;
       }
@@ -529,7 +628,7 @@ export async function bulkCreateRules(projectId: string, waveId: string, scenari
       errors.push(`Řádek ${i + 1}: chybí typ nebo kód otázky.`);
       return;
     }
-    if (!Object.values(RuleType).includes(typeRaw as RuleType)) {
+    if (!isManualRuleType(typeRaw)) {
       errors.push(`Řádek ${i + 1}: neplatný typ "${typeRaw}".`);
       return;
     }
@@ -554,7 +653,12 @@ export async function bulkCreateRules(projectId: string, waveId: string, scenari
     });
     const idsToDelete = existingRules
       .filter((r) =>
-        toDelete.some((m) => m.type === r.type && (r.config as Record<string, unknown>)?.questionCode === m.questionCode)
+        toDelete.some(
+          (m) =>
+            m.type === r.type &&
+            String((r.config as Record<string, unknown>)?.questionCode ?? "").toLowerCase() ===
+              m.questionCode.toLowerCase()
+        )
       )
       .map((r) => r.id);
     if (idsToDelete.length > 0) {
@@ -571,8 +675,12 @@ export async function bulkCreateRules(projectId: string, waveId: string, scenari
   revalidatePath(settingsPath(projectId, waveId));
   revalidatePath(wavePath(projectId, waveId));
   const summaryParts: string[] = [];
-  if (toCreate.length > 0) summaryParts.push(`${toCreate.length} pravidel přidáno`);
-  if (deletedCount > 0) summaryParts.push(`${deletedCount} smazáno`);
+  if (toCreate.length > 0) {
+    summaryParts.push(
+      `${toCreate.length} ${plural(toCreate.length, "pravidlo přidáno", "pravidla přidána", "pravidel přidáno")}`
+    );
+  }
+  if (deletedCount > 0) summaryParts.push(`${deletedCount} ${plural(deletedCount, "smazáno", "smazána", "smazáno")}`);
   redirect(`${settingsPath(projectId, waveId)}?saved=${encodeURIComponent(summaryParts.join(", ") || "Hotovo")}`);
 }
 
@@ -582,7 +690,8 @@ export async function bulkCreateRules(projectId: string, waveId: string, scenari
 // přes formAction nespustí správně.
 export async function deleteRule(projectId: string, waveId: string, ruleId: string, _formData: FormData) {
   await requireUser();
-  await prisma.rule.delete({ where: { id: ruleId } });
+  // deleteMany s podmínkou na vlnu — dvojklik / cizí ID nesmí skončit chybou
+  await prisma.rule.deleteMany({ where: { id: ruleId, scenario: { waveId, wave: { projectId } } } });
   revalidatePath(settingsPath(projectId, waveId));
   redirect(`${settingsPath(projectId, waveId)}?saved=${encodeURIComponent("Smazáno")}`);
 }

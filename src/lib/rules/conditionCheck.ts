@@ -651,7 +651,7 @@ export const checkCondition: RuleChecker = ({ visitData, ruleConfig }) => {
 
   return [
     {
-      severity: SEVERITIES[config.severity ?? "HIGH"] ?? FindingSeverity.HIGH,
+      severity: SEVERITIES[String(config.severity ?? "HIGH").toUpperCase()] ?? FindingSeverity.HIGH,
       message: `${prefix}. ${problems.join("; ")}.${values ? ` (${values})` : ""}`,
       details: { code: config.code, problems, values },
     },

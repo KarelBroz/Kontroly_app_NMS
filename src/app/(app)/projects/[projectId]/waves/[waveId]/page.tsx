@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { formatDateTime } from "@/lib/formatDate";
+import { count, plural } from "@/lib/plural";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
@@ -352,7 +354,13 @@ export default async function WaveDetailPage({
   }
 
   const pageSizeParam = searchParams.pageSize ?? String(DEFAULT_PAGE_SIZE);
-  const pageSize = pageSizeParam === "all" ? bucketed.length || 1 : parseInt(pageSizeParam, 10) || DEFAULT_PAGE_SIZE;
+  const parsedPageSize = parseInt(pageSizeParam, 10);
+  const pageSize =
+    pageSizeParam === "all"
+      ? bucketed.length || 1
+      : parsedPageSize > 0
+        ? parsedPageSize
+        : DEFAULT_PAGE_SIZE;
   const currentPage = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   const totalPages = Math.max(1, Math.ceil(bucketed.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -385,8 +393,8 @@ export default async function WaveDetailPage({
           <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Kontroly</p>
           <h1 className="text-2xl font-semibold text-slate-900">{wave.name}</h1>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Badge tone="neutral">{totalVisitCount} návštěv</Badge>
-            <Badge tone="red">{totalOpenFindingsCount} otevřených nálezů</Badge>
+            <Badge tone="neutral">{count(totalVisitCount, "návštěva", "návštěvy", "návštěv")}</Badge>
+            <Badge tone="red">{count(totalOpenFindingsCount, "otevřený nález", "otevřené nálezy", "otevřených nálezů")}</Badge>
           </div>
         </div>
         <Link
@@ -415,7 +423,7 @@ export default async function WaveDetailPage({
           )}
           {importedParts && (
             <p className="rounded-lg bg-brand-green-50 px-4 py-3 text-sm text-brand-green-700">
-              Import hotový — {importedParts[0]} nových, {importedParts[1]} přeskočeno, {importedParts[2]}{" "}
+              Import hotový — {importedParts[0]} {plural(Number(importedParts[0]), "nová", "nové", "nových")}, {importedParts[1]} přeskočeno, {importedParts[2]}{" "}
               překontrolováno.
             </p>
           )}
@@ -512,7 +520,7 @@ export default async function WaveDetailPage({
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-slate-500">
-                        {new Date(batch.createdAt).toLocaleString("cs-CZ")} · +{batch.rowsNew} nových ·{" "}
+                        {formatDateTime(batch.createdAt)} · +{batch.rowsNew} {plural(batch.rowsNew, "nová", "nové", "nových")} ·{" "}
                         {batch.rowsSkipped} přeskočeno · {batch.rowsRechecked} překontrolováno
                       </span>
                       <form action={deleteImportBatch.bind(null, wave.projectId, wave.id, batch.id)}>
@@ -635,7 +643,9 @@ export default async function WaveDetailPage({
             </div>
 
             {orderedVisits.length === 0 ? (
-              <p className="px-6 py-6 text-sm text-slate-500">Zatím žádné návštěvy.</p>
+              <p className="px-6 py-6 text-sm text-slate-500">
+                {hasActiveFilters ? "Filtrům neodpovídá žádná návštěva." : "Zatím žádné návštěvy."}
+              </p>
             ) : (
               <div className="divide-y divide-slate-100">
                 {orderedVisits.map((visit) => {
@@ -671,7 +681,7 @@ export default async function WaveDetailPage({
                           <span className="text-xs text-slate-400">· {visit.scenario.scenarioTemplate.name}</span>
                           {openFindings.length > 0 && (
                             <Badge tone="red">
-                              {openFindings.length} {openFindings.length === 1 ? "nález" : "nálezy"}
+                              {count(openFindings.length, "nález", "nálezy", "nálezů")}
                             </Badge>
                           )}
                         </div>

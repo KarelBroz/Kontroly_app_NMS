@@ -13,9 +13,9 @@ const NEEDS_CLEANUP = Prisma.sql`(
   OR EXISTS (
     SELECT 1 FROM jsonb_object_keys(v."data") AS k(key)
     WHERE trim(regexp_replace(lower(k.key), '[[:space:]]*:[[:space:]]*', ':', 'g'))
-            IN ('email', 'e-mail', 'mail', 'phone', 'phonenumber', 'phone number', 'telefon', 'mobil')
+            IN ('email', 'e-mail', 'mail', 'phone', 'phonenumber', 'phone number', 'telefon', 'mobil', 'mobile')
        OR regexp_replace(lower(k.key), '[[:space:]_-]+', '', 'g')
-            ~ '^(ms|shopper|control|kontrol[^:]*):.*(name|jmen|prijmen|příjmen|mail|phone|tel)'
+            ~ '^(ms|shopper|control|kontrol[^:]*):.*(name|jmen|jmén|prijmen|příjmen|přijmen|mail|phone|tel|mobil|adres)'
   )
 )`;
 

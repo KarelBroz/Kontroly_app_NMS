@@ -1,11 +1,14 @@
 import { findMultipleSpaceSpots } from "@/lib/rules/grammarCheck";
+import { formatDateTime } from "@/lib/formatDate";
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getCurrentUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/prisma";
 import { RULE_TYPE_LABELS, SYSTEM_CHECK_LABELS } from "@/lib/rules/labels";
 import { SystemCheckType } from "@prisma/client";
-import { buildVisitWhere } from "../visitFilters";
+import { buildVisitWhere, findingMatchesType } from "../visitFilters";
+import { isVisitDataEmpty } from "@/lib/visits/emptyVisit";
+import { FindingStatus } from "@prisma/client";
 import { branchName } from "@/lib/visits/visitInfo";
 import { buildQuestionLabels, questionText } from "@/lib/rules/questionLabels";
 
@@ -38,13 +41,15 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
   }
 
   const url = new URL(request.url);
+  const findingTypeParam = url.searchParams.get("findingType") || undefined;
+  const statusParam = url.searchParams.get("status") || "all";
   const visitWhere = buildVisitWhere(wave.id, {
     scenario: url.searchParams.get("scenario") || undefined,
     q: url.searchParams.get("q") || undefined,
-    findingType: url.searchParams.get("findingType") || undefined,
+    findingType: findingTypeParam,
   });
 
-  const visits = await prisma.visit.findMany({
+  const allVisits = await prisma.visit.findMany({
     where: visitWhere,
     orderBy: { inspectionId: "asc" },
     include: {
@@ -53,6 +58,25 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
     },
   });
 
+  // Stejné rozdělení jako na stránce vlny (filtr "Stav"): s chybou / bez chyby / bez odpovědí.
+  const visits = allVisits
+    .filter((visit) => {
+      if (statusParam === "all") return true;
+      const empty = isVisitDataEmpty(visit.data as Record<string, unknown>);
+      const hasOpen = visit.findings.some((f) => f.status === FindingStatus.OPEN);
+      if (statusParam === "empty") return empty;
+      if (statusParam === "error") return !empty && hasOpen;
+      if (statusParam === "clean") return !empty && !hasOpen;
+      return true;
+    })
+    // ID kontroly bývá číselné — řadit podle hodnoty ("99" před "100"), jinak jako text.
+    .sort((a, b) => {
+      const na = Number(a.inspectionId);
+      const nb = Number(b.inspectionId);
+      if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+      return a.inspectionId.localeCompare(b.inspectionId, "cs");
+    });
+
   const rows: Array<Record<string, string>> = [];
 
   for (const visit of visits) {
@@ -60,6 +84,7 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
     const questionLabels = buildQuestionLabels(visitData);
     const branch = branchName(visitData);
     for (const finding of visit.findings) {
+      if (!findingMatchesType(finding, findingTypeParam)) continue;
       let questionCode = "";
       let errorSpot = "";
       if (finding.rule) {
@@ -97,7 +122,7 @@ export async function GET(request: NextRequest, context: { params: { projectId: 
       row["Zavaznost"] = finding.severity;
       row["Stav"] = STATUS_LABELS[finding.status] || finding.status;
       row["Naposledy vyhodnotil"] = reviewedByName;
-      row["Vytvoreno"] = new Date(finding.createdAt).toLocaleString("cs-CZ");
+      row["Vytvoreno"] = formatDateTime(finding.createdAt);
       rows.push(row);
     }
   }

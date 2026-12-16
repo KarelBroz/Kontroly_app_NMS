@@ -46,7 +46,12 @@ export function FindingRow({
     setStatusState(next);
     setPending(true);
     try {
-      await updateFindingStatus(projectId, waveId, findingId, next);
+      const result = await updateFindingStatus(projectId, waveId, findingId, next);
+      if (!result.ok) {
+        // nález mezitím zmizel (nový import / "Zkontrolovat znovu" nálezy přepočítal)
+        setStatusState(previous);
+        window.alert("Data vlny se mezitím změnila (nový import nebo nová kontrola). Obnov prosím stránku (F5).");
+      }
     } catch (err) {
       setStatusState(previous); // uložení selhalo (např. výpadek sítě) — vrátit vizuální stav zpět
       // eslint-disable-next-line no-console

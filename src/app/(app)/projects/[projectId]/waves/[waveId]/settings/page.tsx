@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { count } from "@/lib/plural";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
@@ -100,7 +101,7 @@ export default async function WaveSettingsPage({
         include: {
           scenarioTemplate: true,
           rules: { orderBy: { createdAt: "asc" } },
-          visits: { select: { id: true } },
+          _count: { select: { visits: true } },
         },
       },
     },
@@ -215,13 +216,13 @@ export default async function WaveSettingsPage({
                         )}
                         <Badge tone={scenario.rules.length > 0 ? "neutral" : "amber"}>
                           {scenario.rules.length > 0
-                            ? `Pravidla: ${activeRules} aktivních z ${scenario.rules.length}`
+                            ? `Aktivní pravidla: ${activeRules} z ${scenario.rules.length}`
                             : "Zatím bez pravidel"}
                         </Badge>
-                        <Badge tone="neutral">{scenario.visits.length} návštěv</Badge>
+                        <Badge tone="neutral">{count(scenario._count.visits, "návštěva", "návštěvy", "návštěv")}</Badge>
                       </div>
                     </div>
-                    {scenario.visits.length === 0 && (
+                    {scenario._count.visits === 0 && (
                       <form action={removeScenario.bind(null, wave.projectId, wave.id, scenario.id)}>
                         <ConfirmSubmitButton
                           type="submit"
@@ -347,7 +348,7 @@ export default async function WaveSettingsPage({
                     <div className="px-6 py-5">
                       <SectionHeading icon={ListChecks} title="Pravidla kontroly">
                         {scenario.rules.length > 0
-                          ? 'Odškrtnutím pravidlo dočasně vypneš — uloží se tlačítkem "Uložit scénář" dole.'
+                          ? 'Odškrtnutím pravidlo dočasně vypneš — uloží se tlačítkem "Uložit scénář" dole. Přidání nebo smazání pravidla proběhne hned; neuložené změny ve formuláři předtím ulož.'
                           : "Zatím žádné — přidej první pravidlo níže, nebo jich víc najednou v hromadném přidání."}
                       </SectionHeading>
 
@@ -358,6 +359,7 @@ export default async function WaveSettingsPage({
                             const ruleQuestion = questionText(labels, ruleCode);
                             return (
                               <div key={rule.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                                <input type="hidden" name="ruleIds" value={rule.id} />
                                 <label className="flex items-start gap-2 text-sm">
                                   <input
                                     type="checkbox"
@@ -373,16 +375,15 @@ export default async function WaveSettingsPage({
                                     )}
                                   </span>
                                 </label>
-                                <Button
+                                <ConfirmSubmitButton
                                   type="submit"
                                   formAction={deleteRule.bind(null, wave.projectId, wave.id, rule.id)}
                                   formNoValidate
-                                  variant="ghost"
-                                  size="sm"
-                                  className="text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  confirmMessage={`Smazat pravidlo "${rule.name}" i s jeho nálezy? Neuložené změny ve formuláři scénáře se ztratí.`}
+                                  className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
                                 >
                                   Smazat
-                                </Button>
+                                </ConfirmSubmitButton>
                               </div>
                             );
                           })}

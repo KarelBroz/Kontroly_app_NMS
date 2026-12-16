@@ -8,7 +8,7 @@ import {
   isIdentityColumn,
   PersonalDataInFileError,
 } from "@/lib/anonymize/anonymize";
-import { computeFindingsForVisit, replaceFindings, saveFindings } from "@/lib/rules/runRules";
+import { computeFindingsForVisit, replaceFindings } from "@/lib/rules/runRules";
 
 export interface ImportResult {
   batchId: string;
@@ -134,67 +134,83 @@ export async function importVisitsFromFile(params: {
         })
       : null;
 
-  // --- 3) nové návštěvy: hromadně vytvořit, spočítat nálezy, hromadně uložit ---
-  if (toCreate.length > 0) {
-    await prisma.visit.createMany({
-      data: toCreate.map((r) => ({
-        waveId,
-        scenarioId,
-        inspectionId: r.inspectionId,
-        contentHash: r.contentHash,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        data: r.data as any,
-        lastImportBatchId: batch.id,
-        anonymizedAt,
-      })),
-    });
+  try {
+    // --- 3) nové návštěvy: hromadně vytvořit, spočítat nálezy, hromadně uložit ---
+    if (toCreate.length > 0) {
+      await prisma.visit.createMany({
+        data: toCreate.map((r) => ({
+          waveId,
+          scenarioId,
+          inspectionId: r.inspectionId,
+          contentHash: r.contentHash,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          data: r.data as any,
+          lastImportBatchId: batch.id,
+          anonymizedAt,
+        })),
+      });
 
-    const created = await prisma.visit.findMany({
-      where: { waveId, inspectionId: { in: toCreate.map((r) => r.inspectionId) } },
-      select: { id: true, data: true },
-    });
+      const created = await prisma.visit.findMany({
+        where: { waveId, inspectionId: { in: toCreate.map((r) => r.inspectionId) } },
+        select: { id: true, data: true },
+      });
 
-    if (scenario) {
-      const allDrafts = created.flatMap((v) =>
-        computeFindingsForVisit({ id: v.id, data: v.data, scenario: { data: scenario.data, rules: scenario.rules } })
-      );
-      await saveFindings(allDrafts);
+      if (scenario) {
+        const allDrafts = created.flatMap((v) =>
+          computeFindingsForVisit({ id: v.id, data: v.data, scenario: { data: scenario.data, rules: scenario.rules } }),
+        );
+        // přes replaceFindings (ne prosté vložení) — drží zámek vlny jako souběžné přepočty
+        await replaceFindings({ waveId, where: { visitId: { in: created.map((v) => v.id) } } }, allDrafts);
+      }
     }
-  }
 
-  // --- 4) změněné návštěvy: aktualizovat data (různá u každé, nejde dávkově),
-  // pak hromadně smazat staré a spočítat/uložit nové nálezy ---
-  if (toRecheck.length > 0) {
-    await Promise.all(
-      toRecheck.map((r) =>
-        prisma.visit.update({
-          where: { id: r.id },
-          data: {
-            scenarioId,
-            contentHash: r.contentHash,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            data: r.data as any,
-            lastImportBatchId: batch.id,
-            anonymizedAt,
-          },
-        })
-      )
-    );
+    // --- 4) změněné návštěvy: aktualizovat data (různá u každé, nejde dávkově),
+    // pak hromadně smazat staré a spočítat/uložit nové nálezy ---
+    if (toRecheck.length > 0) {
+      await Promise.all(
+        toRecheck.map((r) =>
+          prisma.visit.update({
+            where: { id: r.id },
+            data: {
+              scenarioId,
+              contentHash: r.contentHash,
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              data: r.data as any,
+              lastImportBatchId: batch.id,
+              anonymizedAt,
+            },
+          }),
+        ),
+      );
 
-    // Stav nálezů, které po změně vyjdou znovu stejně, se zachová (viz replaceFindings).
-    const allDrafts = scenario
-      ? toRecheck.flatMap((r) =>
-          computeFindingsForVisit({ id: r.id, data: r.data, scenario: { data: scenario.data, rules: scenario.rules } })
-        )
-      : [];
-    await replaceFindings({ waveId, where: { visitId: { in: toRecheck.map((r) => r.id) } } }, allDrafts);
-  }
+      // Stav nálezů, které po změně vyjdou znovu stejně, se zachová (viz replaceFindings).
+      const allDrafts = scenario
+        ? toRecheck.flatMap((r) =>
+            computeFindingsForVisit({
+              id: r.id,
+              data: r.data,
+              scenario: { data: scenario.data, rules: scenario.rules },
+            }),
+          )
+        : [];
+      await replaceFindings({ waveId, where: { visitId: { in: toRecheck.map((r) => r.id) } } }, allDrafts);
+    }
 
-  // --- 5) přeskočené návštěvy se starým hashem (viz krok 2) ---
-  if (hashPatches.length > 0) {
-    await Promise.all(
-      hashPatches.map((p) => prisma.visit.update({ where: { id: p.id }, data: { contentHash: p.contentHash } }))
-    );
+    // --- 5) přeskočené návštěvy se starým hashem (viz krok 2) ---
+    if (hashPatches.length > 0) {
+      await Promise.all(
+        hashPatches.map((p) => prisma.visit.update({ where: { id: p.id }, data: { contentHash: p.contentHash } })),
+      );
+    }
+  } catch (error) {
+    // Import spadl napůl (timeout, výpadek spojení…) — návštěvy už můžou mít
+    // nový obsah, ale chybějící/staré nálezy. Smažeme jim hash, aby je další
+    // nahrání stejného souboru nepřeskočilo jako "beze změny", ale znovu
+    // zkontrolovalo.
+    await prisma.visit
+      .updateMany({ where: { lastImportBatchId: batch.id }, data: { contentHash: "" } })
+      .catch((cleanupError) => console.error("Úklid po nepovedeném importu selhal:", cleanupError));
+    throw error;
   }
 
   const updatedBatch = await prisma.importBatch.update({

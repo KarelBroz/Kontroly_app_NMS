@@ -90,8 +90,10 @@ export function pseudonymizePersonName(value: string): string {
 // ---------- e-maily a telefony v textech ----------
 
 const EMAIL_RE = /[\p{L}\d._%+-]+@[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu;
-// česká/slovenská čísla: 777 123 456, 777123456, +420 777 123 456, 00420…
-const PHONE_RE = /(?<![\d\w+-])(?:(?:\+|00)\s?42[01]\s?)?\d{3}\s?\d{3}\s?\d{3}(?![\d\w-])/g;
+// česká/slovenská čísla: 777 123 456, 777123456, 777-123-456, 777 12 34 56,
+// +420 777 123 456, 00420…
+const PHONE_RE =
+  /(?<![\d\w+-])(?:(?:\+|00)\s?42[01][\s-]?)?\d{3}[\s-]?(?:\d{3}[\s-]?\d{3}|\d{2}[\s-]?\d{2}[\s-]?\d{2})(?![\d\w-])/g;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T/;
 
 export function maskContacts(text: string): string {
@@ -129,7 +131,20 @@ export const BLOCKED_PERSONAL_COLUMNS = [
   "Control: Email",
 ] as const;
 
-const BLOCKED_KEYS = new Map(BLOCKED_PERSONAL_COLUMNS.map((c) => [normalizeKey(c), c]));
+/**
+ * Tolerantní tvar názvu sloupce pro porovnání s BLOCKED_PERSONAL_COLUMNS:
+ * bez diakritiky, mezer, dvojteček, pomlček a podtržítek a bez přípony
+ * "_1", kterou knihovna xlsx dává duplicitním hlavičkám — "MS: First name",
+ * "MS - E-mail" i "MS: Email_1" tak padnou na stejný blokovaný sloupec.
+ */
+function blockedKey(key: string): string {
+  return fold(key)
+    .trim()
+    .replace(/_\d+$/, "")
+    .replace(/[\s:_.-]+/g, "");
+}
+
+const BLOCKED_KEYS = new Map(BLOCKED_PERSONAL_COLUMNS.map((c) => [blockedKey(c), c]));
 
 // Hodnoty, které platforma píše místo prázdné buňky — nejsou to osobní údaje.
 const EMPTY_PLACEHOLDERS = new Set(["", "-", "–", "—", "n/a", "na", "null"]);
@@ -148,7 +163,7 @@ export function findFilledPersonalColumns(rows: { data: Record<string, unknown> 
   const counts = new Map<string, number>();
   for (const row of rows) {
     for (const [key, value] of Object.entries(row.data)) {
-      const column = BLOCKED_KEYS.get(normalizeKey(key));
+      const column = BLOCKED_KEYS.get(blockedKey(key));
       if (column && isFilled(value)) counts.set(column, (counts.get(column) ?? 0) + 1);
     }
   }
@@ -166,8 +181,9 @@ export class PersonalDataInFileError extends Error {
   }
 }
 
-// Samostatné kontaktní sloupce (bez předpony MS:/Control:).
-const CONTACT_COLUMNS = new Set(["email", "e-mail", "mail", "phone", "phonenumber", "phone number", "telefon", "mobil"]);
+// Samostatné kontaktní sloupce (bez předpony MS:/Control:), porovnává se
+// bez diakritiky, mezer, pomlček a podtržítek.
+const CONTACT_COLUMNS = new Set(["email", "mail", "phone", "phonenumber", "telefon", "mobil", "mobile"]);
 
 /**
  * Sloupec s identitou shoppera nebo externí kontrolorky — "MS: Firstname",
@@ -175,12 +191,14 @@ const CONTACT_COLUMNS = new Set(["email", "e-mail", "mail", "phone", "phonenumbe
  * "PhoneNumber", "Email" … Takový sloupec se při importu celý zahodí.
  */
 export function isIdentityColumn(header: string): boolean {
-  const k = normalizeKey(header);
-  if (CONTACT_COLUMNS.has(k)) return true;
-  const m = /^(ms|shopper|control|kontrol\p{L}*):(.*)$/u.exec(k);
+  // bez diakritiky — "MS: Jméno" -> "ms:jmeno" (dřív "jméno" neobsahovalo "jmen" a sloupec prošel)
+  const k = fold(normalizeKey(header)).replace(/_\d+$/, "");
+  if (CONTACT_COLUMNS.has(k.replace(/[\s_-]+/g, ""))) return true;
+  // předpona oddělená dvojtečkou, pomlčkou, podtržítkem nebo mezerou: "MS: …", "MS - …", "MS_…"
+  const m = /^(ms|shopper|control|kontrol\p{L}*)(?:\s*[:_-]\s*|\s+)(.+)$/u.exec(k);
   if (!m) return false;
   const rest = m[2].replace(/[\s_-]+/g, "");
-  return /name|jmen|prijmen|příjmen|mail|phone|tel/.test(rest);
+  return /name|jmen|prijmen|mail|phone|tel|mobil|adres/.test(rest);
 }
 
 /** Kopie dat bez sloupců s identitou shoppera/kontrolorky + seznam zahozených sloupců. */

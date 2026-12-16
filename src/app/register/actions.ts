@@ -85,9 +85,21 @@ export async function registerUser(formData: FormData) {
     redirect("/login?registered=1");
   }
 
+  // Rozpracovanou (ještě platnou) registraci nejde přepsat — jinak by kdokoli
+  // mohl kolegovi uprostřed registrace podstrčit vlastní heslo a ten by pak
+  // kódem z e-mailu založil účet s cizím heslem. Po vypršení (15 min) jde znovu.
+  const pendingNow = await prisma.pendingRegistration.findUnique({ where: { email } });
+  if (pendingNow && pendingNow.expiresAt > new Date()) {
+    redirect(
+      `/register/verify?email=${encodeURIComponent(email)}&error=${encodeURIComponent(
+        `Na tenhle e-mail už registrace čeká na ověření. Zadej kód z e-mailu, nebo si nech poslat nový. Znovu se registrovat jde až po ${CODE_TTL_MINUTES} minutách.`
+      )}`
+    );
+  }
+
   const code = generateSixDigitCode();
 
-  // upsert podle e-mailu — nová registrace stejné adresy jednoduše nahradí předchozí nedokončenou.
+  // upsert podle e-mailu — nová registrace stejné adresy nahradí předchozí VYPRŠELOU nedokončenou.
   await prisma.pendingRegistration.upsert({
     where: { email },
     create: {
@@ -150,13 +162,24 @@ export async function verifyRegistrationCode(formData: FormData) {
     redirect(`/register?error=${encodeURIComponent("Příliš mnoho pokusů. Zaregistruj se prosím znovu.")}`);
   }
 
+  // Pokus se započítá atomicky PŘED porovnáním kódu — paralelní požadavky tak
+  // nemůžou obejít limit MAX_ATTEMPTS (dřív se četlo a zapisovalo zvlášť).
+  const consumed = await prisma.pendingRegistration.updateMany({
+    where: { id: pending.id, attempts: { lt: MAX_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  });
+  if (consumed.count === 0) {
+    await prisma.pendingRegistration.deleteMany({ where: { id: pending.id } });
+    redirect(`/register?error=${encodeURIComponent("Příliš mnoho pokusů. Zaregistruj se prosím znovu.")}`);
+  }
+
   if (!code || hashToken(code) !== pending.codeHash) {
-    const attempts = pending.attempts + 1;
-    await prisma.pendingRegistration.update({ where: { id: pending.id }, data: { attempts } });
-    const remaining = MAX_ATTEMPTS - attempts;
+    const remaining = MAX_ATTEMPTS - (pending.attempts + 1);
     redirect(
       `/register/verify?email=${encodeURIComponent(email)}&error=${encodeURIComponent(
-        remaining > 0 ? `Nesprávný kód. Zbývá ${remaining} ${remaining === 1 ? "pokus" : "pokusy"}.` : "Nesprávný kód."
+        remaining > 0
+          ? `Nesprávný kód. ${remaining === 1 ? "Zbývá 1 pokus" : `Zbývají ${remaining} pokusy`}.`
+          : "Nesprávný kód."
       )}`
     );
   }
@@ -165,11 +188,13 @@ export async function verifyRegistrationCode(formData: FormData) {
     await prisma.user.create({
       data: { email: pending.email, name: pending.name, passwordHash: pending.passwordHash },
     });
-  } catch {
+  } catch (error) {
     // Race condition (paralelní registrace / dvojklik) — účet už existuje, prostě to necháme dojít na login.
+    // Jiná chyba (výpadek DB apod.) se nesmí tvářit jako "Účet založen".
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
   }
 
-  await prisma.pendingRegistration.delete({ where: { id: pending.id } });
+  await prisma.pendingRegistration.deleteMany({ where: { id: pending.id } });
 
   redirect("/login?registered=1");
 }

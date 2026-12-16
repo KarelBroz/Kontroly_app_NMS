@@ -16,6 +16,8 @@ function safeCallbackUrl(raw: string | null): string {
     const url = new URL(raw, window.location.origin);
     if (url.origin !== window.location.origin) return "/";
     if (url.pathname.startsWith("/login")) return "/";
+    // "//evil.com" by prohlížeč při window.location.assign vzal jako jinou doménu
+    if (url.pathname.startsWith("//") || url.pathname.startsWith("/\\")) return "/";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/";

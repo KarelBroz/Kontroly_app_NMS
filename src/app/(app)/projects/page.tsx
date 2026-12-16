@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { count } from "@/lib/plural";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -65,7 +66,7 @@ export default async function ProjectsPage() {
                   {project.code && <p className="mt-1 text-xs text-slate-400">{project.code}</p>}
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Badge tone="blue">
-                      {project.waves.length} {project.waves.length === 1 ? "vlna" : "vln"}
+                      {count(project.waves.length, "vlna", "vlny", "vln")}
                     </Badge>
                     {stale && (
                       <Badge tone="amber" className="inline-flex items-center gap-1">

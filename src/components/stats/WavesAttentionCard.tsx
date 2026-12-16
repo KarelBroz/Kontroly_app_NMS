@@ -1,14 +1,21 @@
 import Link from "next/link";
+import { count } from "@/lib/plural";
 import { AlertTriangle, Clock } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import type { WaveAttention } from "@/lib/stats/getStats";
 
-function daysLabel(diffDays: number): string {
-  const n = Math.abs(diffDays);
-  const unit = n === 1 ? "den" : n >= 2 && n <= 4 ? "dny" : "dní";
-  return `${n} ${unit}`;
+/** "za 1 den / za 3 dny / za 5 dní" */
+function inDaysLabel(n: number): string {
+  return `za ${n} ${n === 1 ? "den" : n >= 2 && n <= 4 ? "dny" : "dní"}`;
 }
+
+/** "před 1 dnem / před 5 dny" (7. pád) */
+function agoDaysLabel(n: number): string {
+  return `před ${n} ${n === 1 ? "dnem" : "dny"}`;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Vlny, co se blíží (nebo už uplynul) Konec terénu a ještě mají otevřené
@@ -33,7 +40,7 @@ export function WavesAttentionCard({ waves }: { waves: WaveAttention[] }) {
       </div>
       <div className="space-y-2">
         {waves.map((w) => {
-          const diffDays = Math.round((w.earliestWindowEnd.getTime() - now) / (24 * 60 * 60 * 1000));
+          const diff = (w.earliestWindowEnd.getTime() - now) / DAY_MS;
           return (
             <Link
               key={w.waveId}
@@ -47,14 +54,14 @@ export function WavesAttentionCard({ waves }: { waves: WaveAttention[] }) {
                 <p className="flex items-center gap-1 text-xs text-slate-500">
                   <Clock className="h-3 w-3" />
                   {w.isOverdue
-                    ? "Konec terenu byl pred " + daysLabel(diffDays)
-                    : diffDays === 0
-                      ? "Konec terenu je dnes"
-                      : "Konec terenu za " + daysLabel(diffDays)}
+                    ? `Konec terénu byl ${agoDaysLabel(Math.max(1, Math.round(-diff)))}`
+                    : Math.ceil(diff) <= 0
+                      ? "Konec terénu je dnes"
+                      : `Konec terénu ${inDaysLabel(Math.ceil(diff))}`}
                 </p>
               </div>
               <Badge tone="red">
-                {w.openFindingsCount} {w.openFindingsCount === 1 ? "otevřený nález" : "otevřených nálezů"}
+                {count(w.openFindingsCount, "otevřený nález", "otevřené nálezy", "otevřených nálezů")}
               </Badge>
             </Link>
           );

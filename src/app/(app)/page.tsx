@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { plural } from "@/lib/plural";
+import { formatDateTime } from "@/lib/formatDate";
 import { requireUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
@@ -203,9 +205,9 @@ export default async function HomePage() {
                   </div>
                 </div>
                 <div className="text-right text-xs text-slate-500">
-                  <p>{new Date(batch.createdAt).toLocaleString("cs-CZ")}</p>
+                  <p>{formatDateTime(batch.createdAt)}</p>
                   <p>
-                    +{batch.rowsNew} nových · {batch.rowsRechecked} překontrolováno
+                    +{batch.rowsNew} {plural(batch.rowsNew, "nová", "nové", "nových")} · {batch.rowsRechecked} překontrolováno
                   </p>
                 </div>
               </Link>

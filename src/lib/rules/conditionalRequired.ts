@@ -35,7 +35,10 @@ export const checkConditionalRequired: RuleChecker = ({ visitData, ruleConfig })
     triggered = normalized.toLowerCase() === equalsValue.toLowerCase();
     triggerDescription = `je "${equalsValue}"`;
   } else if (containsValue) {
-    triggered = normalized.toLowerCase().includes(containsValue.toLowerCase());
+    // Kód možnosti ("o2") se hledá jako celý kód — jinak by "~o2" sedělo i na o20–o29.
+    triggered = /^o\d+$/i.test(containsValue)
+      ? (String(value).match(/\bo\d+\b/gi) ?? []).some((code) => code.toLowerCase() === containsValue.toLowerCase())
+      : normalized.toLowerCase().includes(containsValue.toLowerCase());
     triggerDescription = `obsahuje "${containsValue}"`;
   } else {
     triggered = normalized.toLowerCase() !== notEqualsValue.toLowerCase();

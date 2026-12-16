@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { formatDate } from "@/lib/formatDate";
+import { count } from "@/lib/plural";
 import { Archive, FolderKanban } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
@@ -69,7 +71,7 @@ export default async function ArchivPage() {
                   {project.name}
                 </Link>
                 <Badge tone="neutral">
-                  {project.templates.length} {project.templates.length === 1 ? "šablona" : "šablony"}
+                  {count(project.templates.length, "šablona", "šablony", "šablon")}
                 </Badge>
               </div>
               <div className="divide-y divide-slate-100">
@@ -77,7 +79,7 @@ export default async function ArchivPage() {
                   <div key={template.id} className="px-6 py-4">
                     <p className="text-sm font-semibold text-slate-900">{template.name}</p>
                     <p className="mb-3 text-xs text-slate-400">
-                      Založeno {new Date(template.createdAt).toLocaleDateString("cs-CZ")}
+                      Založeno {formatDate(template.createdAt)}
                     </p>
                     {template.scenarios.length === 0 ? (
                       <p className="text-xs text-slate-400">Zatím nepoužita v žádné vlně.</p>
@@ -94,8 +96,8 @@ export default async function ArchivPage() {
                               {scenario.wave.year ? ` (${scenario.wave.year})` : ""}
                             </span>
                             <span className="flex items-center gap-2 text-slate-500">
-                              <Badge tone="blue">{scenario._count.rules} pravidel</Badge>
-                              <Badge tone="neutral">{scenario._count.visits} návštěv</Badge>
+                              <Badge tone="blue">{count(scenario._count.rules, "pravidlo", "pravidla", "pravidel")}</Badge>
+                              <Badge tone="neutral">{count(scenario._count.visits, "návštěva", "návštěvy", "návštěv")}</Badge>
                             </span>
                           </Link>
                         ))}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatDateTime } from "@/lib/formatDate";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -74,7 +75,7 @@ export default async function BugReportsPage() {
                   <p className="whitespace-pre-wrap text-sm text-slate-700">{report.message}</p>
                   <p className="mt-1.5 text-xs text-slate-400">
                     {report.user?.name ?? report.user?.email ?? "neznámý uživatel"} ·{" "}
-                    {new Date(report.createdAt).toLocaleString("cs-CZ")}
+                    {formatDateTime(report.createdAt)}
                   </p>
                 </div>
 
