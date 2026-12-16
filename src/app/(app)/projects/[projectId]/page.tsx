@@ -10,29 +10,7 @@ import { NewWaveDialog } from "@/components/waves/NewWaveDialog";
 import { createWave, createScenarioTemplate } from "./actions";
 import { isProjectCodeStale, suggestedProjectCode } from "@/lib/projectCode";
 import { requireUser } from "@/lib/auth/session";
-
-const MONTHS = [
-  "Leden",
-  "Únor",
-  "Březen",
-  "Duben",
-  "Květen",
-  "Červen",
-  "Červenec",
-  "Srpen",
-  "Září",
-  "Říjen",
-  "Listopad",
-  "Prosinec",
-];
-
-function formatWavePeriod(wave: { year: number | null; months: number[] }): string | null {
-  const monthNames = wave.months.map((m) => MONTHS[m - 1]).filter(Boolean);
-  if (monthNames.length > 0 && wave.year) return `${monthNames.join(", ")} ${wave.year}`;
-  if (monthNames.length > 0) return monthNames.join(", ");
-  if (wave.year) return String(wave.year);
-  return null;
-}
+import { formatWavePeriod } from "@/lib/waves/months";
 
 export default async function ProjectDetailPage({
   params,
