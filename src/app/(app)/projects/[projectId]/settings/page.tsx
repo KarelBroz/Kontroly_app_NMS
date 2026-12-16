@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Textarea } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
-import { updateProject } from "../actions";
+import { updateBranchGate, updateProject } from "../actions";
+import { DoorOpen } from "lucide-react";
+import { count } from "@/lib/plural";
 import { requireUser } from "@/lib/auth/session";
 
 export default async function ProjectSettingsPage({
@@ -97,6 +99,56 @@ export default async function ProjectSettingsPage({
               Uložit změny
             </Button>
           </div>
+        </form>
+      </Card>
+
+      <Card className="max-w-3xl" id="gate">
+        <div className="mb-4 flex items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-blue-50 text-brand-blue-600">
+            <DoorOpen className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Pobočky bez vstupního gate</h2>
+            <p className="mt-0.5 text-sm text-slate-500">
+              Když shopper u pobočky z tohoto seznamu otázku na gate přesto hodnotí (ANO/NE), kontrola vytvoří
+              upozornění. „Nehodnoceno“ je v pořádku. Seznam platí pro všechny vlny projektu a po uložení se kontrola
+              vln přepočítá.
+            </p>
+          </div>
+        </div>
+        <form action={updateBranchGate.bind(null, project.id)} className="space-y-4">
+          <div className="max-w-xs">
+            <Label htmlFor="gateQuestionCode">Kód otázky na gate</Label>
+            <Input
+              id="gateQuestionCode"
+              name="gateQuestionCode"
+              defaultValue={project.gateQuestionCode ?? ""}
+              placeholder="např. O04"
+            />
+          </div>
+          <div>
+            <Label htmlFor="noGateBranches">
+              Seznam poboček{" "}
+              <span className="font-normal text-slate-500">
+                ({count(project.noGateBranches.length, "pobočka", "pobočky", "poboček")})
+              </span>
+            </Label>
+            <Textarea
+              id="noGateBranches"
+              name="noGateBranches"
+              rows={12}
+              defaultValue={project.noGateBranches.join("\n")}
+              placeholder={"100 Lidl, Jindřichův Hradec\n107 Lidl, Praha 9, Českobrodská"}
+              className="font-mono text-xs"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Jeden řádek = jedna pobočka, na začátku číslo pobočky (jako ve sloupci Name). Stačí vložit sloupec
+              z Excelu. Pobočku, která gate dostala, prostě smaž.
+            </p>
+          </div>
+          <Button type="submit" variant="secondary">
+            Uložit seznam
+          </Button>
         </form>
       </Card>
     </div>

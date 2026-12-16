@@ -8,6 +8,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { isValidProjectCode } from "@/lib/projectCode";
 import { isValidLogoFile, fileToLogoDataUrl } from "@/lib/logo";
+import { leadingBranchNumber, parseBranchList } from "@/lib/rules/branchGate";
+import { rerunRulesForWave } from "@/lib/rules/runRules";
 
 export async function createWave(projectId: string, formData: FormData) {
   await requireUser();
@@ -152,4 +154,56 @@ export async function createScenarioTemplate(projectId: string, formData: FormDa
 
   revalidatePath(`/projects/${projectId}`);
   redirect(`/projects/${projectId}?saved=${encodeURIComponent("Šablona přidána")}`);
+}
+
+/**
+ * Seznam poboček bez vstupního gate + kód otázky na gate (MS Lidl). Po uložení
+ * se přepočítají nálezy všech vln projektu, ať se změna seznamu projeví hned
+ * (stav už vyřešených nálezů se zachová, viz replaceFindings).
+ */
+export async function updateBranchGate(projectId: string, formData: FormData) {
+  await requireUser();
+  const settingsPath = `/projects/${projectId}/settings`;
+
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { id: true, waves: { select: { id: true } } },
+  });
+  if (!project) redirect("/projects");
+
+  const { lines, invalid } = parseBranchList(String(formData.get("noGateBranches") || ""));
+  const questionCode = String(formData.get("gateQuestionCode") || "")
+    .trim()
+    .replace(/:$/, "");
+
+  if (invalid.length > 0) {
+    redirect(
+      `${settingsPath}?error=${encodeURIComponent(
+        `Každý řádek seznamu musí začínat číslem pobočky. Nesedí: ${invalid.slice(0, 3).join(" | ")}`,
+      )}#gate`,
+    );
+  }
+  if (lines.length > 0 && !questionCode) {
+    redirect(`${settingsPath}?error=${encodeURIComponent("Vyplň kód otázky na gate (např. O04).")}#gate`);
+  }
+
+  // stejné číslo pobočky dvakrát -> nechat jen první řádek
+  const seen = new Set<string>();
+  const unique = lines.filter((line) => {
+    const n = leadingBranchNumber(line)!;
+    if (seen.has(n)) return false;
+    seen.add(n);
+    return true;
+  });
+
+  await prisma.project.update({
+    where: { id: projectId },
+    data: { noGateBranches: unique, gateQuestionCode: questionCode || null },
+  });
+  for (const wave of project.waves) await rerunRulesForWave(wave.id);
+
+  revalidatePath(`/projects/${projectId}`, "layout");
+  redirect(
+    `${settingsPath}?saved=${encodeURIComponent(`Pobočky bez gate uloženy (${unique.length}), kontrola vln přepočítána`)}`,
+  );
 }

@@ -15,4 +15,5 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
 export const SYSTEM_CHECK_LABELS: Record<string, string> = {
   REAL_DATE_WINDOW: "Datum návštěvy",
   GRAMMAR: "Překlep / pravopis",
+  BRANCH_GATE: "Gate na pobočce",
 };

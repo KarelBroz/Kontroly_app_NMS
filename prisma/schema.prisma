@@ -97,6 +97,13 @@ model Project {
   // Odkazy na návštěvy dál používají hlavní navigatorCode.
   navigatorCodesExtra String[] @default([])
 
+  // Pobočky bez vstupního gate (MS Lidl) — jeden řádek = jedna pobočka,
+  // začíná číslem ("100 Lidl, Jindřichův Hradec"). Když shopper u takové
+  // pobočky otázku gateQuestionCode přesto hodnotí, vznikne nález
+  // BRANCH_GATE (viz src/lib/rules/branchGate.ts). Upravuje se v nastavení projektu.
+  noGateBranches   String[] @default([])
+  gateQuestionCode String?
+
   projectManager String?
   accountManager String?
 
@@ -349,6 +356,7 @@ enum FindingStatus {
 enum SystemCheckType {
   REAL_DATE_WINDOW // datum návštěvy (sloupec RealDate) mimo Start/Konec terénu scénáře
   GRAMMAR // možný překlep/pravopisná chyba v odpovědi (offline heuristika)
+  BRANCH_GATE // hodnocení gate u pobočky, která ho podle seznamu v projektu nemá
 }
 
 model Finding {

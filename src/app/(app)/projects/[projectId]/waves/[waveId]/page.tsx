@@ -82,6 +82,7 @@ const RULE_TYPE_TONE: Record<RuleType, BadgeTone> = {
 const SYSTEM_CHECK_TONE: Record<string, BadgeTone> = {
   [SystemCheckType.REAL_DATE_WINDOW]: "amber",
   [SystemCheckType.GRAMMAR]: "indigo",
+  [SystemCheckType.BRANCH_GATE]: "cyan",
 };
 
 function findingTypeLabel(finding: { rule: { type: RuleType } | null; systemCheck: SystemCheckType | null }) {

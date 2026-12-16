@@ -8,7 +8,7 @@ import {
   isIdentityColumn,
   PersonalDataInFileError,
 } from "@/lib/anonymize/anonymize";
-import { computeFindingsForVisit, replaceFindings } from "@/lib/rules/runRules";
+import { computeFindingsForVisit, loadBranchGateForWave, replaceFindings } from "@/lib/rules/runRules";
 
 export interface ImportResult {
   batchId: string;
@@ -133,6 +133,7 @@ export async function importVisitsFromFile(params: {
           include: { rules: { where: { isActive: true } } },
         })
       : null;
+  const branchGate = scenario ? await loadBranchGateForWave(waveId) : null;
 
   try {
     // --- 3) nové návštěvy: hromadně vytvořit, spočítat nálezy, hromadně uložit ---
@@ -157,7 +158,10 @@ export async function importVisitsFromFile(params: {
 
       if (scenario) {
         const allDrafts = created.flatMap((v) =>
-          computeFindingsForVisit({ id: v.id, data: v.data, scenario: { data: scenario.data, rules: scenario.rules } }),
+          computeFindingsForVisit(
+            { id: v.id, data: v.data, scenario: { data: scenario.data, rules: scenario.rules } },
+            branchGate,
+          ),
         );
         // přes replaceFindings (ne prosté vložení) — drží zámek vlny jako souběžné přepočty
         await replaceFindings({ waveId, where: { visitId: { in: created.map((v) => v.id) } } }, allDrafts);
@@ -186,11 +190,14 @@ export async function importVisitsFromFile(params: {
       // Stav nálezů, které po změně vyjdou znovu stejně, se zachová (viz replaceFindings).
       const allDrafts = scenario
         ? toRecheck.flatMap((r) =>
-            computeFindingsForVisit({
-              id: r.id,
-              data: r.data,
-              scenario: { data: scenario.data, rules: scenario.rules },
-            }),
+            computeFindingsForVisit(
+              {
+                id: r.id,
+                data: r.data,
+                scenario: { data: scenario.data, rules: scenario.rules },
+              },
+              branchGate,
+            ),
           )
         : [];
       await replaceFindings({ waveId, where: { visitId: { in: toRecheck.map((r) => r.id) } } }, allDrafts);

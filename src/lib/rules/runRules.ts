@@ -12,6 +12,17 @@ import { isQuestionColumn } from "./matchQuestion";
 import type { RuleChecker, ScenarioData } from "./types";
 import { RuleType, FindingSeverity, FindingStatus, SystemCheckType, type Prisma, type Rule } from "@prisma/client";
 
+import { buildBranchGateCheck, buildBranchGateMessage, checkBranchGate, type BranchGateCheck } from "./branchGate";
+
+/** Seznam poboček bez gate z projektu, kam vlna patří (null = kontrola se nespouští). */
+export async function loadBranchGateForWave(waveId: string): Promise<BranchGateCheck | null> {
+  const wave = await prisma.wave.findUnique({
+    where: { id: waveId },
+    select: { project: { select: { noGateBranches: true, gateQuestionCode: true } } },
+  });
+  return buildBranchGateCheck(wave?.project);
+}
+
 const CHECKERS: Record<RuleType, RuleChecker> = {
   [RuleType.REQUIRED]: checkRequired,
   [RuleType.ALLOWED_VALUES]: checkAllowedValues,
@@ -46,7 +57,10 @@ export type VisitForRules = {
  * nad celou vlnou/scénářem beze zbytečných dotazů navíc (viz
  * runRulesForVisit/rerunRulesForWave/rerunRulesForScenario níže).
  */
-export function computeFindingsForVisit(visit: VisitForRules): FindingDraft[] {
+export function computeFindingsForVisit(
+  visit: VisitForRules,
+  branchGate: BranchGateCheck | null = null,
+): FindingDraft[] {
   const scenarioData = (visit.scenario.data as ScenarioData | null) ?? null;
   const visitData = visit.data as Record<string, unknown>;
   const drafts: FindingDraft[] = [];
@@ -96,6 +110,18 @@ export function computeFindingsForVisit(visit: VisitForRules): FindingDraft[] {
     });
   }
 
+  // 2b) pobočka bez vstupního gate, ale shopper gate hodnotí (seznam v nastavení projektu)
+  const gateIssue = checkBranchGate(visitData, branchGate);
+  if (gateIssue) {
+    drafts.push({
+      visitId: visit.id,
+      systemCheck: SystemCheckType.BRANCH_GATE,
+      severity: FindingSeverity.LOW,
+      message: buildBranchGateMessage(gateIssue),
+      details: gateIssue,
+    });
+  }
+
   // 3) automatická kontrola překlepů — jen ve skutečných odpovědích na otázky
   // (sloupce ve tvaru "KÓD: textace", např. "X20: ..."), ne v pomocných
   // sloupcích jako "Control:", "Email:", "Note_2:" nebo "RealDate".
@@ -141,12 +167,17 @@ export async function runRulesForVisit(visitId: string) {
   });
   if (!visit) return;
 
-  const drafts = computeFindingsForVisit(visit);
+  const drafts = computeFindingsForVisit(visit, await loadBranchGateForWave(visit.waveId));
   await saveFindings(drafts);
 }
 
 /** Stejný nález před a po přepočtu = stejná návštěva, pravidlo/systémová kontrola a text. */
-function findingKey(f: { visitId: string; ruleId?: string | null; systemCheck?: SystemCheckType | null; message: string }) {
+function findingKey(f: {
+  visitId: string;
+  ruleId?: string | null;
+  systemCheck?: SystemCheckType | null;
+  message: string;
+}) {
   return `${f.visitId}|${f.ruleId ?? `sys:${f.systemCheck ?? ""}`}|${f.message}`;
 }
 
@@ -177,7 +208,10 @@ function looseFindingKey(f: {
  * původní nálezy) a se zámkem na vlnu, aby dva souběžné přepočty (dva lidé
  * uloží nastavení zároveň) nálezy nezdvojily.
  */
-export async function replaceFindings(scope: { waveId: string; where: Prisma.FindingWhereInput }, drafts: FindingDraft[]) {
+export async function replaceFindings(
+  scope: { waveId: string; where: Prisma.FindingWhereInput },
+  drafts: FindingDraft[],
+) {
   await prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`findings:${scope.waveId}`}))::text`;
@@ -238,7 +272,7 @@ export async function replaceFindings(scope: { waveId: string; where: Prisma.Fin
         await tx.finding.createMany({ data: data.slice(i, i + CHUNK_SIZE) as any });
       }
     },
-    { maxWait: 20_000, timeout: 60_000 }
+    { maxWait: 20_000, timeout: 60_000 },
   );
 }
 
@@ -248,7 +282,8 @@ export async function rerunRulesForWave(waveId: string) {
     where: { waveId },
     include: { scenario: { include: { rules: { where: { isActive: true } } } } },
   });
-  const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit));
+  const branchGate = await loadBranchGateForWave(waveId);
+  const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit, branchGate));
   // Jen nálezy návštěv, které se teď opravdu přepočítaly — návštěvy, které
   // mezitím přidal souběžný import, si své čerstvé nálezy ponechají.
   await replaceFindings({ waveId, where: { visitId: { in: visits.map((v) => v.id) } } }, drafts);
@@ -262,6 +297,7 @@ export async function rerunRulesForScenario(scenarioId: string) {
     where: { scenarioId },
     include: { scenario: { include: { rules: { where: { isActive: true } } } } },
   });
-  const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit));
+  const branchGate = await loadBranchGateForWave(scenario.waveId);
+  const drafts = visits.flatMap((visit) => computeFindingsForVisit(visit, branchGate));
   await replaceFindings({ waveId: scenario.waveId, where: { visitId: { in: visits.map((v) => v.id) } } }, drafts);
 }
