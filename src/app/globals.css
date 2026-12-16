@@ -40,3 +40,25 @@ body {
     transform: translateX(100%);
   }
 }
+
+/* Sova v menu mrká — viz src/components/nav/OwlJoke.tsx */
+.owl-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: owl-blink 6s infinite;
+}
+@keyframes owl-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .owl-blink {
+    animation: none;
+  }
+}

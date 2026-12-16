@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { cn } from "@/lib/utils";
+import { OwlJoke } from "./OwlJoke";
 
 const NAV_ITEMS = [
   { href: "/", label: "Homepage", icon: Home },
@@ -77,6 +78,8 @@ export function Sidebar({ userName, isAdmin }: { userName: string; isAdmin: bool
           );
         })}
       </nav>
+
+      <OwlJoke />
 
       <div className="border-t border-slate-200 px-3 py-4">
         <div className="mb-2 truncate px-3 text-xs text-slate-500">{userName}</div>
