@@ -82,7 +82,10 @@ export type Condition =
   // číslo je nejvýš součet čísel z jiných polí + `plus` (např. čekání + vyřízení ≤ celkem);
   // když některé číslo chybí, podmínka se neposuzuje (projde)
   // (`alsoAdd` = další pole přičtená k levé straně: X02 + A140 ≤ X01 + 5)
-  | { q: string; atMostSumOf: string[]; plus?: number; alsoAdd?: string[] };
+  | { q: string; atMostSumOf: string[]; plus?: number; alsoAdd?: string[] }
+  // součet bodů za zvolené kódy otázek (např. škála o0 = 1 … o8 = 5) je víc než
+  // `abovePct` % maxima; počítá se jen z vyplněných otázek, bez nich neplatí
+  | { pointsOf: string[]; points: Record<string, number>; abovePct: number };
 
 interface ConditionConfig {
   code?: string;
@@ -392,6 +395,10 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
   if ("textsMention" in cond) return textMentions(data, cond.textsMention, cond.except).length > 0;
   if ("textsMatch" in cond) return textMatches(data, cond.textsMatch, cond.flags ?? "iu", cond.except).length > 0;
   if ("textsMentionName" in cond) return nameMentions(data, cond.except).length > 0;
+  if ("pointsOf" in cond) {
+    const { got, max } = pointsTotal(cond, data);
+    return max > 0 && (got / max) * 100 > cond.abovePct;
+  }
 
   const text = rawText(data, cond.q);
   if ("is" in cond) return cond.is === "filled" ? text !== "" : text === "";
@@ -472,6 +479,37 @@ export function evaluate(cond: Condition, data: VisitData): boolean {
   return true;
 }
 
+/** Body za vyplněné otázky a jejich maximum (kód mimo tabulku bodů se nepočítá). */
+function pointsTotal(
+  cond: { pointsOf: string[]; points: Record<string, number> },
+  data: VisitData
+): { got: number; max: number } {
+  const best = Math.max(...Object.values(cond.points));
+  const points = Object.fromEntries(Object.entries(cond.points).map(([k, v]) => [k.toLowerCase(), v]));
+  let got = 0;
+  let max = 0;
+  for (const q of cond.pointsOf) {
+    const value = points[answerCodes(data, q)[0] ?? ""];
+    if (value === undefined) continue;
+    got += value;
+    max += best;
+  }
+  return { got, max };
+}
+
+/** Součty bodů z podmínek `pointsOf` — do zprávy, aby bylo vidět, kolik bodů vyšlo. */
+function pointsSummaries(cond: Condition | undefined, data: VisitData): string[] {
+  if (!cond) return [];
+  if ("all" in cond) return cond.all.flatMap((c) => pointsSummaries(c, data));
+  if ("any" in cond) return cond.any.flatMap((c) => pointsSummaries(c, data));
+  if ("not" in cond) return pointsSummaries(cond.not, data);
+  if ("iff" in cond) return cond.iff.flatMap((c) => pointsSummaries(c, data));
+  if (!("pointsOf" in cond)) return [];
+  const { got, max } = pointsTotal(cond, data);
+  if (max === 0) return [];
+  return [`${cond.pointsOf.join("+")} = ${got} z ${max} bodů (${Math.round((got / max) * 100)} %)`];
+}
+
 function similarPairs(
   cond: { texts: string[]; maxPairSimilarity: number; mayRepeat?: string[] },
   data: VisitData
@@ -505,6 +543,7 @@ export function describe(cond: Condition): string {
   if ("textsMention" in cond) return `některý text zmiňuje „${cond.textsMention.join("“ / „")}“`;
   if ("textsMatch" in cond) return `některý text obsahuje ${cond.label ?? `vzor ${cond.textsMatch}`}`;
   if ("textsMentionName" in cond) return "některý text obsahuje jméno";
+  if ("pointsOf" in cond) return `${cond.pointsOf.join(" + ")} má víc než ${cond.abovePct} % bodů`;
   const q = cond.q;
   if ("is" in cond) return `${q} ${cond.is === "empty" ? "prázdné" : "vyplněné"}`;
   if ("codeIn" in cond) return `${q} = ${cond.codeIn.join(" / ")}`;
@@ -595,6 +634,7 @@ function referencedQuestions(cond: Condition | undefined, out: Set<string>): Set
   else if ("any" in cond) cond.any.forEach((c) => referencedQuestions(c, out));
   else if ("not" in cond) referencedQuestions(cond.not, out);
   else if ("iff" in cond) cond.iff.forEach((c) => referencedQuestions(c, out));
+  else if ("pointsOf" in cond) cond.pointsOf.forEach((q) => out.add(q));
   else if ("q" in cond) {
     out.add(cond.q);
     if ("dateTimeNear" in cond) out.add(cond.dateTimeNear.of);
@@ -636,7 +676,10 @@ export const checkCondition: RuleChecker = ({ visitData, ruleConfig }) => {
   if (config.when && !evaluate(config.when, visitData)) return [];
   if (evaluate(config.require, visitData)) return [];
 
-  const problems = explainFailure(config.require, visitData);
+  const problems = [
+    ...explainFailure(config.require, visitData),
+    ...pointsSummaries(config.when, visitData),
+  ];
   // U pravidel přes mnoho otázek (délky textů, výplně…) jen hodnoty otázek,
   // kterých se nález týká — jinak by zpráva vypsala celý dotazník.
   let questions = Array.from(referencedQuestions(config.when, referencedQuestions(config.require, new Set())));

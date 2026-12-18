@@ -49,6 +49,9 @@ const FOLLOW_UPS = [
   ["R09", "C8t", "popis komplikace", code("C8", "o0", "o2"), "C8 = Ano/Ne (komplikace nastala)"],
 ];
 
+// body škál G3–G6 (o0 = 1 bod … o8 = 5 bodů)
+const G_POINTS = { o0: 1, o2: 2, o4: 3, o6: 4, o8: 5 };
+
 // slova, která v názvu kávového nápoje (E0t) dávají smysl
 const COFFEE_WORDS = [
   "kav", "espresso", "esspreso", "expreso", "lungo", "ristretto", "doppio", "americano", "cappuccino", "capuccino",
@@ -90,8 +93,9 @@ export const RULES = [
     code("C8", "o4"), not(any(code("B18", "o2"), code("B12", "o0", "o2")))),
   rule("L06", "Vrátil/a by se (G7 = Ano), ale G3–G6 jsou všechny za 1 bod", H, "G7",
     code("G7", "o0"), not(all(code("G3", "o0"), code("G4", "o0"), code("G5", "o0"), code("G6", "o0")))),
-  rule("L07", "Nevrátil/a by se (G7 = Ne), ale G3–G6 jsou všechny za 5 bodů", H, "G7",
-    code("G7", "o2"), not(all(code("G3", "o8"), code("G4", "o8"), code("G5", "o8"), code("G6", "o8")))),
+  // (dřívější L07 „G7 = Ne, ale G3–G6 všechny za 5 bodů“ je zvláštní případ L09)
+  rule("L09", "G3–G6 mají dohromady víc než 70 % bodů, ale G7 není „Ano“", H, "G7",
+    { pointsOf: ["G3", "G4", "G5", "G6"], points: G_POINTS, abovePct: 70 }, code("G7", "o0")),
   rule("L08", "Neobjednal/a nekávový nápoj (D5 = o4), ale v D1 je čaj / limonáda / čokoláda / džus – ověřit", M, "D5",
     code("D5", "o4"), not(has("D1", "caj", "limonad", "cokolad", "dzus", "fresh", "smoothie", "matcha", "chai", "kombuch", "voda"))),
 
